@@ -1,8 +1,13 @@
 // Stillwood Mini Pantry – owner screen.
 // Hidden page, Supabase email + password login, owner account only (is_admin()).
+// Three sections from the header tabs:
+//   Stock         – count the shelf with − / + (saved together), fill to target, add / edit items
+//   Orders        – check each "I've paid" order against the Airbnb chat screenshot, then Mark paid or Cancel
+//   Shopping list – what to buy to fill the shelf, copyable as text
 (function () {
   const sw = window.sw;
   const app = document.getElementById('app');
+  const nav = document.getElementById('adminNav');
   const signOutBtn = document.getElementById('signOut');
 
   // Add / edit item form (one dialog, filled in each time it opens)
@@ -31,21 +36,29 @@
   ];
 
   const state = {
+    view: 'stock',       // 'stock' | 'orders' | 'shopping'
     items: [],
     orders: [],
     categories: [],
-    filter: 'pending',   // 'pending' | 'paid' | 'cancelled' | 'all'
+    itemFilter: 'all',   // 'all' | 'low' | 'soldout' | 'hidden'
+    itemSearch: '',      // item name search on the Stock tab
+    closed: {},          // category id -> true when its card is folded
+    counts: {},          // item id -> new shelf count, not saved yet
+    orderFilter: 'all',  // 'all' | 'pending' | 'paid' | 'cancelled'
     search: '',          // order search text (code or guest name)
-    showShopping: false, // shopping list panel open
+    selected: '',        // order code shown in the detail panel
     busy: '',            // key of the action running right now
     error: '',
     notice: ''
   };
   let refreshTimer = null;
 
-  const FILTER_LABELS = { pending: 'Waiting', paid: 'Paid', cancelled: 'Cancelled', all: 'All' };
+  const ITEM_FILTERS = { all: 'All', low: 'Low', soldout: 'Sold out', hidden: 'Hidden' };
+  const ORDER_FILTERS = { all: 'All', pending: 'Waiting', paid: 'Paid', cancelled: 'Cancelled' };
   const isLow = function (i) { return i.stock <= Math.ceil(i.par_level * 0.3); };
   const sumTotals = function (list) { return list.reduce(function (s, o) { return s + o.total; }, 0); };
+  const plural = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
+  const has = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
   const when = function (iso) {
     return new Date(iso).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   };
@@ -53,10 +66,21 @@
     const icon = variant === 'success' ? 'fa-circle-check' : 'fa-circle-exclamation';
     return `<wa-callout variant="${variant}" appearance="filled-outlined" size="small"><i slot="icon" class="fa-solid ${icon}"></i>${sw.esc(text)}</wa-callout>`;
   };
+  const itemById = function (id) { return state.items.find(function (i) { return i.id === id; }); };
+  const categoryIcon = function (id) {
+    const c = state.categories.find(function (x) { return x.id === Number(id); });
+    return c && c.icon ? c.icon : 'fa-box';
+  };
+  const itemIcon = function (i) { return i.icon || categoryIcon(i.category_id); };
+  const countOf = function (id) {
+    const item = itemById(id);
+    return has(state.counts, id) ? state.counts[id] : (item ? item.stock : 0);
+  };
 
   // ---------- Sign in ----------
   function renderLogin(message) {
     signOutBtn.hidden = true;
+    nav.hidden = true;
     app.innerHTML = `
       <form class="login panel" id="loginForm">
         <h2>Owner sign in</h2>
@@ -90,20 +114,23 @@
       return;
     }
     signOutBtn.hidden = false;
+    nav.hidden = false;
     app.innerHTML = '<div class="state"><wa-spinner></wa-spinner><p>Loading…</p></div>';
     await refresh();
 
-    // Keep orders fresh, but never while the owner is typing a stock count
+    // Keep orders fresh, but never while the owner is typing or has unsaved counts
     clearInterval(refreshTimer);
     refreshTimer = setInterval(function () {
       const typing = document.activeElement && document.activeElement.matches('input');
-      if (!state.busy && !typing && !dialog.open) refresh();
+      const unsaved = Object.keys(state.counts).length > 0;
+      if (!state.busy && !typing && !unsaved && !dialog.open) refresh();
     }, 60000);
   }
 
   signOutBtn.addEventListener('click', async function () {
     clearInterval(refreshTimer);
     if (dialog.open) dialog.close();
+    state.counts = {};
     await sw.db.auth.signOut();
     renderLogin('');
   });
@@ -116,7 +143,7 @@
         .order('category_id')
         .order('sort_order'),
       sw.db.from('orders')
-        .select('id, ref, guest_name, total, status, created_at, paid_at, order_items(item_name, qty, unit_price)')
+        .select('id, ref, guest_name, total, status, created_at, paid_at, cancelled_at, order_items(item_name, qty, unit_price)')
         .order('created_at', { ascending: false })
         .limit(300),
       sw.db.from('categories')
@@ -132,50 +159,338 @@
     state.items = r[0].data.map(function (i) { return Object.assign({}, i, { price: Number(i.price) }); });
     state.orders = r[1].data.map(function (o) { return Object.assign({}, o, { total: Number(o.total) }); });
     state.categories = r[2].data;
+
+    // Forget unsaved counts for items that are gone or already at that number
+    Object.keys(state.counts).forEach(function (key) {
+      const item = itemById(Number(key));
+      if (!item || item.stock === state.counts[key]) delete state.counts[key];
+    });
     render();
   }
 
-  // ---------- Screen ----------
-  function renderOrder(o) {
-    const lines = (o.order_items || []).map(function (l) { return l.qty + '× ' + sw.esc(l.item_name); }).join(', ');
-    const badge = o.status === 'paid'
-      ? '<span class="flag ok"><i class="fa-solid fa-check"></i>Paid</span>'
-      : o.status === 'cancelled'
-        ? '<span class="flag">Cancelled</span>'
-        : '<span class="flag low">Guest says paid · check proof in Airbnb chat</span>';
-    const actions = o.status !== 'pending' ? '' : `
-      <div class="acts">
-        <wa-button size="small" class="sw-primary" data-paid="${sw.esc(o.ref)}" ${state.busy === o.ref ? 'loading' : ''}><i slot="start" class="fa-solid fa-check"></i>Mark paid</wa-button>
-        <wa-button size="small" class="sw-ghost" data-cancel="${sw.esc(o.ref)}"><i slot="start" class="fa-solid fa-xmark"></i>Cancel</wa-button>
-      </div>`;
-    return `<div class="order">
-      <div class="order-top">
-        <div><b>${sw.esc(o.ref)}</b> · ${sw.esc(o.guest_name)} <span class="mut">${when(o.created_at)}</span></div>
-        <span class="price">${sw.peso(o.total)}</span>
+  // ---------- Header tabs ----------
+  function updateNav() {
+    const pending = state.orders.filter(function (o) { return o.status === 'pending'; }).length;
+    const toBuy = shoppingList().length;
+    nav.querySelectorAll('[data-view]').forEach(function (b) {
+      const on = b.dataset.view === state.view;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    const ordersBadge = document.getElementById('navOrders');
+    ordersBadge.textContent = pending;
+    ordersBadge.hidden = !pending;
+    const shopBadge = document.getElementById('navShop');
+    shopBadge.textContent = toBuy;
+    shopBadge.hidden = !toBuy;
+  }
+
+  function showView(view) {
+    state.view = view;
+    state.error = '';
+    state.notice = '';
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  nav.addEventListener('click', function (e) {
+    const el = e.target.closest('[data-view]');
+    if (el) showView(el.dataset.view);
+  });
+
+  function render() {
+    updateNav();
+    const top = (state.error ? callout('danger', state.error) : '') + (state.notice ? callout('success', state.notice) : '');
+    const body = state.view === 'orders' ? renderOrdersView()
+      : state.view === 'shopping' ? renderShoppingView()
+        : renderStockView();
+    app.innerHTML = `<div class="owner">${top}${body}</div>`;
+    if (state.view === 'stock') updateSaveBar();
+  }
+
+  // ---------- Stock tab ----------
+  function renderStockView() {
+    const weekAgo = Date.now() - 7 * 86400000;
+    const paidWeek = state.orders.filter(function (o) { return o.status === 'paid' && o.paid_at && new Date(o.paid_at).getTime() >= weekAgo; });
+    const pending = state.orders.filter(function (o) { return o.status === 'pending'; });
+    const active = state.items.filter(function (i) { return i.is_active; });
+    const low = active.filter(isLow);
+    const shelf = active.reduce(function (s, i) { return s + i.stock * i.price; }, 0);
+    const chipCounts = {
+      all: active.length,
+      low: active.filter(function (i) { return i.stock > 0 && isLow(i); }).length,
+      soldout: active.filter(function (i) { return i.stock === 0; }).length,
+      hidden: state.items.length - active.length
+    };
+
+    return `
+      ${pending.length ? `<button class="attention" data-view="orders">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        <span><b>${plural(pending.length, 'order')} to check</b> · guests say they paid ${sw.peso(sumTotals(pending))}. Match the screenshots in Airbnb chat.</span>
+        <span class="attention-go">Review orders <i class="fa-solid fa-arrow-right"></i></span>
+      </button>` : ''}
+      <div class="view-head">
+        <div>
+          <h1>Stock</h1>
+          <p class="mut">Count the shelf, refill, and edit what guests can buy.</p>
+        </div>
+        <dl class="stats">
+          <div><dt>Paid · last 7 days</dt><dd>${sw.peso(sumTotals(paidWeek))}</dd></div>
+          <div class="${pending.length ? 'alert' : ''}"><dt>Waiting to confirm</dt><dd>${pending.length} · ${sw.peso(sumTotals(pending))}</dd></div>
+          <div class="${low.length ? 'alert' : ''}"><dt>Low or sold out</dt><dd>${low.length} <small>of ${active.length}</small></dd></div>
+          <div><dt>Shelf value</dt><dd>${sw.peso(shelf)}</dd></div>
+        </dl>
       </div>
-      <small>${lines}</small>
-      <div class="order-foot">${badge}${actions}</div>
+      <div class="toolbar">
+        <label class="search">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="search" id="itemSearch" placeholder="Find an item" value="${sw.esc(state.itemSearch)}" autocomplete="off" aria-label="Find an item">
+        </label>
+        <div class="chips">${Object.keys(ITEM_FILTERS).map(function (f) {
+          return `<button class="chip ${state.itemFilter === f ? 'on' : ''}" data-ifilter="${f}">${ITEM_FILTERS[f]} <span>${chipCounts[f]}</span></button>`;
+        }).join('')}</div>
+        <span class="spacer"></span>
+        <wa-button class="sw-primary" data-edit="new"><i slot="start" class="fa-solid fa-plus"></i>Add item</wa-button>
+      </div>
+      <div class="stock-list" id="stockList">${renderStockList()}</div>
+      <div class="save-bar" id="saveBar" hidden></div>`;
+  }
+
+  function stockMatches(i) {
+    const f = state.itemFilter;
+    if (f === 'hidden' ? i.is_active : !i.is_active) return false;
+    if (f === 'low' && !(i.stock > 0 && isLow(i))) return false;
+    if (f === 'soldout' && i.stock !== 0) return false;
+    const q = state.itemSearch.trim().toLowerCase();
+    return !q || i.name.toLowerCase().includes(q);
+  }
+
+  // One card per category, in kiosk order. A filter or search opens every card.
+  function renderStockList() {
+    const narrowed = state.itemFilter !== 'all' || state.itemSearch.trim() !== '';
+    const html = state.categories.map(function (c) {
+      const items = state.items
+        .filter(function (i) { return i.category_id === c.id && stockMatches(i); })
+        .sort(function (a, b) { return a.sort_order - b.sort_order; });
+      if (!items.length) return '';
+      const need = items.filter(function (i) { return i.is_active && isLow(i); }).length;
+      const open = narrowed || !state.closed[c.id];
+      const meta = state.itemFilter === 'hidden' ? ''
+        : need ? `<span class="group-meta warn">${need} need restock</span>`
+          : '<span class="group-meta good">All stocked</span>';
+      return `<section class="group">
+        <button class="group-head" data-group="${c.id}" aria-expanded="${open}" ${narrowed ? 'disabled' : ''}>
+          <i class="fa-solid fa-chevron-down group-turn"></i>
+          <h2>${sw.esc(c.name)}</h2>
+          <span class="mut">${plural(items.length, 'item')}</span>
+          ${meta}
+        </button>
+        ${open ? `<div class="srow s-head" aria-hidden="true"><span></span><span>Item</span><span>Price</span><span>On shelf</span><span>Status</span><span>Count now</span><span></span></div>
+        ${items.map(renderStockRow).join('')}` : ''}
+      </section>`;
+    }).join('');
+    return html || '<p class="empty">No items match.</p>';
+  }
+
+  function renderStockRow(i) {
+    const edited = has(state.counts, i.id);
+    const count = edited ? state.counts[i.id] : i.stock;
+    const pct = Math.min(100, Math.round(i.stock / i.par_level * 100));
+    const name = sw.esc(i.name);
+    const flag = !i.is_active ? '<span class="flag">Hidden</span>'
+      : i.stock === 0 ? '<span class="flag out">Sold out</span>'
+        : isLow(i) ? '<span class="flag low">Low</span>'
+          : '<span class="flag ok">In stock</span>';
+    return `<div class="srow${edited ? ' edited' : ''}${isLow(i) ? ' low' : ''}" id="row-${i.id}">
+      <span class="s-ico"><i class="fa-solid ${sw.esc(itemIcon(i))}"></i></span>
+      <div class="s-name">
+        <b>${name}</b>
+        <span class="mut">${sw.esc(i.unit_label)}<span class="s-unit-price"> · ${sw.peso(i.price)}</span>${i.price_verified ? '' : ' · <em>price to confirm</em>'}</span>
+      </div>
+      <span class="s-price">${sw.peso(i.price)}</span>
+      <div class="s-level"><span class="meter"><i style="width:${pct}%"></i></span><span class="s-of">${i.stock} / ${i.par_level}</span></div>
+      <span class="s-flag">${flag}</span>
+      <div class="stepper">
+        <button data-step="-1" data-id="${i.id}" aria-label="One less ${name}"><i class="fa-solid fa-minus"></i></button>
+        <input type="number" min="0" step="1" inputmode="numeric" id="count-${i.id}" data-count="${i.id}" value="${count}" aria-label="Count now for ${name}">
+        <button data-step="1" data-id="${i.id}" aria-label="One more ${name}"><i class="fa-solid fa-plus"></i></button>
+      </div>
+      <div class="s-acts">
+        <button class="mini-btn" data-fill="${i.id}" title="Set the count to the target stock">Fill to ${i.par_level}</button>
+        <button class="icon-btn" data-edit="${i.id}" aria-label="Edit ${name}"><i class="fa-solid fa-pen"></i></button>
+      </div>
     </div>`;
   }
 
-  function renderRow(i) {
-    const low = isLow(i);
-    const pct = Math.min(100, Math.round(i.stock / i.par_level * 100));
-    const flag = i.stock === 0 ? '<br><span class="flag low">Sold out</span>' : low ? '<br><span class="flag low">Low</span>' : '';
-    return `<tr class="${low ? 'low' : ''}">
-      <td>${sw.esc(i.name)} <span class="mut">${sw.esc(i.unit_label)}</span><button class="link-btn" data-edit="${i.id}" aria-label="Edit ${sw.esc(i.name)}"><i class="fa-solid fa-pen"></i>Edit</button><br>
-        <span class="mut">${sw.esc(i.categories ? i.categories.name : '')}${i.price_verified ? '' : ' · price to verify'}</span></td>
-      <td class="n hide-s">${sw.peso(i.price)}</td>
-      <td class="n">${i.stock} / ${i.par_level}${flag}</td>
-      <td class="hide-s"><div class="meter"><i style="width:${pct}%"></i></div></td>
-      <td class="n"><div class="stock-edit">
-        <input type="number" min="0" step="1" inputmode="numeric" id="count-${i.id}" value="${i.stock}" aria-label="New count for ${sw.esc(i.name)}">
-        <wa-button size="small" class="sw-ghost" data-save="${i.id}" ${state.busy === 'item-' + i.id ? 'loading' : ''}>Save</wa-button>
-        <wa-button size="small" class="sw-primary" data-refill="${i.id}" title="Set to ${i.par_level}">Refill</wa-button>
-      </div></td>
-    </tr>`;
+  // Change a count on screen only (saved later with "Save N counts")
+  function setCount(id, value) {
+    const item = itemById(id);
+    if (!item) return;
+    if (value === item.stock) delete state.counts[id];
+    else state.counts[id] = value;
+    const input = document.getElementById('count-' + id);
+    if (input && Number(input.value) !== value) input.value = value;
+    const row = document.getElementById('row-' + id);
+    if (row) row.classList.toggle('edited', has(state.counts, id));
+    updateSaveBar();
   }
 
+  function updateSaveBar() {
+    const bar = document.getElementById('saveBar');
+    if (!bar) return;
+    const ids = Object.keys(state.counts).map(Number).filter(function (id) { return itemById(id); });
+    bar.hidden = ids.length === 0;
+    if (!ids.length) { bar.innerHTML = ''; return; }
+    const names = ids.slice(0, 3).map(function (id) {
+      const i = itemById(id);
+      return sw.esc(i.name) + ' ' + i.stock + ' → ' + state.counts[id];
+    });
+    const more = ids.length > 3 ? ' and ' + (ids.length - 3) + ' more' : '';
+    const saving = state.busy === 'counts';
+    bar.innerHTML = `
+      <span><b>${plural(ids.length, 'count')} changed</b> <span class="save-list">· ${names.join(', ')}${more}</span></span>
+      <span class="spacer"></span>
+      <button class="bar-btn ghost" data-counts="undo" ${saving ? 'disabled' : ''}>Undo</button>
+      <button class="bar-btn" data-counts="save" ${saving ? 'disabled' : ''}><i class="fa-solid ${saving ? 'fa-spinner fa-spin' : 'fa-check'}"></i>${saving ? 'Saving…' : 'Save ' + plural(ids.length, 'count')}</button>`;
+  }
+
+  // Save every changed count, one set_stock call each
+  async function saveCounts() {
+    const ids = Object.keys(state.counts).map(Number);
+    if (!ids.length) return;
+    state.busy = 'counts';
+    state.error = '';
+    state.notice = '';
+    updateSaveBar();
+    const failed = [];
+    for (const id of ids) {
+      const item = itemById(id);
+      const res = await sw.db.rpc('set_stock', { p_item_id: id, p_new_stock: state.counts[id], p_note: 'Stock count' });
+      if (res.error) failed.push(item ? item.name : 'item ' + id);
+      else delete state.counts[id];
+    }
+    state.busy = '';
+    if (failed.length) {
+      state.error = 'Could not save ' + failed.join(', ') + '. Check the internet and press Save again.';
+    } else {
+      state.notice = plural(ids.length, 'count') + ' saved.';
+    }
+    await refresh();
+  }
+
+  // ---------- Orders tab ----------
+  function selectedOrder() {
+    return state.orders.find(function (o) { return o.ref === state.selected; })
+      || state.orders.find(function (o) { return o.status === 'pending'; })
+      || state.orders[0]
+      || null;
+  }
+
+  function statusFlag(o) {
+    if (o.status === 'paid') return '<span class="flag ok"><i class="fa-solid fa-check"></i>Paid</span>';
+    if (o.status === 'cancelled') return '<span class="flag">Cancelled</span>';
+    return '<span class="flag low">Guest says paid</span>';
+  }
+
+  function renderOrdersView() {
+    const waiting = state.orders.filter(function (o) { return o.status === 'pending'; }).length;
+    return `
+      <div class="view-head">
+        <div>
+          <h1>Orders</h1>
+          <p class="mut">Confirm each order after you see the guest's payment screenshot in Airbnb chat.</p>
+        </div>
+        <div class="order-tools">
+          <label class="search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="search" id="orderSearch" placeholder="Order code or guest name" value="${sw.esc(state.search)}" autocomplete="off" aria-label="Find an order code or guest name">
+          </label>
+          <div class="seg${state.search.trim() ? ' muted' : ''}" role="group" aria-label="Show">${Object.keys(ORDER_FILTERS).map(function (f) {
+            return `<button class="${state.orderFilter === f ? 'on' : ''}" data-ofilter="${f}">${ORDER_FILTERS[f]}${f === 'pending' && waiting ? ' ' + waiting : ''}</button>`;
+          }).join('')}</div>
+        </div>
+      </div>
+      <div class="orders-cols">
+        <section class="order-list" id="orderList">${renderOrderList()}</section>
+        <section class="order-detail panel" id="orderDetail">${renderOrderDetail()}</section>
+      </div>`;
+  }
+
+  // A search looks through all loaded orders; otherwise the chosen filter
+  function renderOrderList() {
+    const q = state.search.trim().toLowerCase();
+    if (q) {
+      const found = state.orders.filter(function (o) { return o.ref.toLowerCase().includes(q) || o.guest_name.toLowerCase().includes(q); });
+      return found.length
+        ? found.map(renderOrderRow).join('')
+        : `<p class="empty">No order matches "${sw.esc(state.search.trim())}" in the latest ${state.orders.length} orders.</p>`;
+    }
+    if (state.orderFilter === 'all') {
+      if (!state.orders.length) return '<p class="empty">No orders yet.</p>';
+      const waiting = state.orders.filter(function (o) { return o.status === 'pending'; });
+      const done = state.orders.filter(function (o) { return o.status !== 'pending'; });
+      return (waiting.length
+        ? `<h2 class="list-head warn">Needs checking · ${waiting.length}</h2>${waiting.map(renderOrderRow).join('')}`
+        : '<p class="list-clear"><i class="fa-solid fa-circle-check"></i>Nothing to check right now.</p>')
+        + (done.length ? `<h2 class="list-head">Done</h2>${done.map(renderOrderRow).join('')}` : '');
+    }
+    const list = state.orders.filter(function (o) { return o.status === state.orderFilter; });
+    return list.length ? list.map(renderOrderRow).join('') : '<p class="empty">No orders here.</p>';
+  }
+
+  function renderOrderRow(o) {
+    const sel = selectedOrder();
+    const on = sel && sel.ref === o.ref;
+    const sub = o.status === 'paid' && o.paid_at ? 'Paid ' + when(o.paid_at)
+      : o.status === 'cancelled' && o.cancelled_at ? 'Cancelled ' + when(o.cancelled_at)
+        : when(o.created_at);
+    return `<button class="orow ${o.status}${on ? ' on' : ''}" data-order="${sw.esc(o.ref)}" ${on ? 'aria-current="true"' : ''}>
+      <b class="orow-ref">${sw.esc(o.ref)}</b>
+      <b class="orow-total">${sw.peso(o.total)}</b>
+      <span class="mut">${sw.esc(o.guest_name)} · ${sub}</span>
+      ${statusFlag(o)}
+    </button>`;
+  }
+
+  function renderOrderDetail() {
+    const o = selectedOrder();
+    if (!o) return '<p class="empty">Orders from the kiosk show up here.</p>';
+    const ref = sw.esc(o.ref);
+    const guest = sw.esc(o.guest_name);
+    const lines = o.order_items || [];
+    const pieces = lines.reduce(function (s, l) { return s + l.qty; }, 0);
+    const sub = o.status === 'pending' ? 'tapped “I\'ve paid” ' + when(o.created_at)
+      : o.status === 'paid' ? 'paid ' + when(o.paid_at || o.created_at)
+        : 'cancelled' + (o.cancelled_at ? ' ' + when(o.cancelled_at) : '');
+    return `
+      <div class="od-head">
+        <div>
+          ${statusFlag(o)}
+          <h2 class="od-ref">${ref}</h2>
+          <p class="mut">${guest} · ${sub}</p>
+        </div>
+        <div class="od-total"><span class="mut">${o.status === 'pending' ? 'To receive' : 'Total'}</span><b>${sw.peso(o.total)}</b></div>
+      </div>
+      <div class="od-lines">${lines.map(function (l) {
+        return `<div><span class="mut">${l.qty}×</span><span>${sw.esc(l.item_name)} <small class="mut">${sw.peso(l.unit_price)} each</small></span><span>${sw.peso(l.qty * Number(l.unit_price))}</span></div>`;
+      }).join('')}</div>
+      ${o.status === 'pending' ? `
+        <div class="od-check">
+          <b>Before you mark it paid</b>
+          <ol>
+            <li>Open the Airbnb chat with <b>${guest}</b> and find the payment screenshot.</li>
+            <li>Check it shows <b>${sw.peso(o.total)}</b> and, if they wrote it, the code <b>${ref}</b>.</li>
+          </ol>
+        </div>
+        <div class="od-acts">
+          <wa-button class="sw-primary" data-paid="${ref}" ${state.busy === o.ref ? 'loading' : ''}><i slot="start" class="fa-solid fa-check"></i>Mark paid</wa-button>
+          <wa-button class="sw-ghost danger" data-cancel="${ref}"><i slot="start" class="fa-solid fa-xmark"></i>Cancel order</wa-button>
+          <span class="mut">Cancelling puts ${plural(pieces, 'item')} back on the shelf.</span>
+        </div>` : ''}`;
+  }
+
+  // ---------- Shopping list tab ----------
   // Active items below their target stock, in kiosk order, with how many to buy
   function shoppingList() {
     return state.items
@@ -191,7 +506,7 @@
       });
   }
 
-  function renderShopping() {
+  function renderShoppingView() {
     const list = shoppingList();
     const total = list.reduce(function (s, l) { return s + l.need; }, 0);
     let lastCat = '';
@@ -200,97 +515,22 @@
       lastCat = l.cat;
       return head + `<li><span>${sw.esc(l.name)} <span class="mut">${sw.esc(l.unit)}</span></span><b>${l.need}</b></li>`;
     }).join('');
-    return `<section class="panel">
-      <div class="panel-head">
-        <h2>Shopping list</h2>
-        <div class="acts">
-          ${list.length ? '<wa-button size="small" class="sw-primary" data-shop="copy"><i slot="start" class="fa-solid fa-copy"></i>Copy list</wa-button>' : ''}
-          <wa-button size="small" class="sw-ghost" data-shop="close"><i slot="start" class="fa-solid fa-xmark"></i>Close</wa-button>
+    return `
+      <div class="view-head">
+        <div>
+          <h1>Shopping list</h1>
+          <p class="mut">Everything below its target stock, and how many to buy to fill the shelf.</p>
         </div>
+        ${list.length ? '<wa-button class="sw-primary" data-shop="copy"><i slot="start" class="fa-solid fa-copy"></i>Copy list</wa-button>' : ''}
       </div>
-      ${list.length
-        ? `<p class="mut panel-note">Everything below its target stock, and how many to buy to fill the shelf · ${total} piece${total === 1 ? '' : 's'} in all</p><ul class="shop-list">${rows}</ul>`
-        : '<p class="empty">Everything is at its target stock. Nothing to buy.</p>'}
-    </section>`;
-  }
-
-  // Orders panel body: a search across all loaded orders, otherwise the chosen tab
-  function renderOrderList() {
-    const q = state.search.trim().toLowerCase();
-    const list = q
-      ? state.orders.filter(function (o) { return o.ref.toLowerCase().includes(q) || o.guest_name.toLowerCase().includes(q); })
-      : state.orders.filter(function (o) { return state.filter === 'all' || o.status === state.filter; });
-    if (list.length) return list.map(renderOrder).join('');
-    return q
-      ? `<p class="empty">No order matches "${sw.esc(state.search.trim())}" in the latest ${state.orders.length} orders.</p>`
-      : '<p class="empty">No orders here.</p>';
-  }
-
-  function render() {
-    const weekAgo = Date.now() - 7 * 86400000;
-    const paidWeek = state.orders.filter(function (o) { return o.status === 'paid' && o.paid_at && new Date(o.paid_at).getTime() >= weekAgo; });
-    const pending = state.orders.filter(function (o) { return o.status === 'pending'; });
-    const active = state.items.filter(function (i) { return i.is_active; });
-    const low = active.filter(isLow);
-    const shelf = active.reduce(function (s, i) { return s + i.stock * i.price; }, 0);
-    const sorted = active.slice().sort(function (a, b) { return a.stock / a.par_level - b.stock / b.par_level; });
-    const hidden = state.items.filter(function (i) { return !i.is_active; });
-
-    app.innerHTML = `
-      <div class="owner">
-        ${state.error ? callout('danger', state.error) : ''}
-        ${state.notice ? callout('success', state.notice) : ''}
-        <div class="kpis">
-          <div class="kpi"><span>Paid, last 7 days</span><b>${sw.peso(sumTotals(paidWeek))}</b></div>
-          <div class="kpi ${pending.length ? 'alert' : ''}"><span>Waiting for payment proof</span><b>${pending.length} · ${sw.peso(sumTotals(pending))}</b></div>
-          <div class="kpi ${low.length ? 'alert' : ''}"><span>Low or sold out</span><b>${low.length} item${low.length === 1 ? '' : 's'}</b></div>
-          <div class="kpi"><span>Stock on shelf, at selling price</span><b>${sw.peso(shelf)}</b></div>
-        </div>
-        ${state.showShopping ? renderShopping() : ''}
-        <div class="cols">
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Inventory</h2>
-              <div class="acts">
-                <wa-button size="small" class="sw-ghost" data-shop="open"><i slot="start" class="fa-solid fa-cart-shopping"></i>Shopping list</wa-button>
-                <wa-button size="small" class="sw-primary" data-edit="new"><i slot="start" class="fa-solid fa-plus"></i>Add item</wa-button>
-              </div>
-            </div>
-            <p class="mut panel-note">Most urgent first · full bar = target stock</p>
-            <div class="scroll"><table>
-              <thead><tr><th>Item</th><th class="hide-s">Price</th><th>Stock</th><th class="hide-s">Level</th><th></th></tr></thead>
-              <tbody>${sorted.map(renderRow).join('')}</tbody>
-            </table></div>
-            ${hidden.length ? `<details class="hidden-items">
-              <summary>Hidden from the kiosk (${hidden.length})</summary>
-              <ul>${hidden.map(function (i) {
-                return `<li><span>${sw.esc(i.name)} <span class="mut">${sw.esc(i.unit_label)}</span></span><button class="link-btn" data-edit="${i.id}" aria-label="Edit ${sw.esc(i.name)}"><i class="fa-solid fa-pen"></i>Edit</button></li>`;
-              }).join('')}</ul>
-            </details>` : ''}
-          </section>
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Orders</h2>
-              <div class="tabs${state.search.trim() ? ' muted' : ''}">${Object.keys(FILTER_LABELS).map(function (f) {
-                return `<button class="tab ${state.filter === f ? 'on' : ''}" data-filter="${f}">${FILTER_LABELS[f]}</button>`;
-              }).join('')}</div>
-            </div>
-            <div class="order-search">
-              <i class="fa-solid fa-magnifying-glass"></i>
-              <input type="search" id="orderSearch" placeholder="Find an order code or guest name" value="${sw.esc(state.search)}" autocomplete="off" aria-label="Find an order code or guest name">
-            </div>
-            <div id="orderList">${renderOrderList()}</div>
-          </section>
-        </div>
-      </div>`;
+      <section class="panel">
+        ${list.length
+          ? `<p class="mut panel-note">${plural(total, 'piece')} in all</p><ul class="shop-list">${rows}</ul>`
+          : '<p class="empty">Everything is at its target stock. Nothing to buy.</p>'}
+      </section>`;
   }
 
   // ---------- Add / edit / delete items ----------
-  const categoryIcon = function (id) {
-    const c = state.categories.find(function (x) { return x.id === Number(id); });
-    return c && c.icon ? c.icon : 'fa-box';
-  };
-
   function openItemForm(item) {
     if (!state.categories.length) {
       state.error = 'Categories have not loaded yet. Try again in a moment.';
@@ -333,8 +573,8 @@
         <label class="check"><input type="checkbox" id="fVerified" ${it.price_verified ? 'checked' : ''}>Price is confirmed</label>
         <label class="check"><input type="checkbox" id="fActive" ${it.is_active ? 'checked' : ''}>Show on the guest kiosk</label>
         <p class="mut">${item
-          ? 'Stock is not changed here. Use Save or Refill in the inventory list. Current stock: ' + item.stock + '.'
-          : 'New items start with 0 in stock. Use Save or Refill in the inventory list after adding.'}</p>
+          ? 'Stock is not changed here. Use the − / + buttons or Fill in the stock list, then Save. Current stock: ' + item.stock + '.'
+          : 'New items start with 0 in stock. Count them in the stock list after adding, then Save.'}</p>
         <div class="form-acts">
           ${item ? '<wa-button size="small" class="sw-ghost danger" id="fDelete"><i slot="start" class="fa-solid fa-trash"></i>Delete</wa-button>' : ''}
           <span class="spacer"></span>
@@ -479,42 +719,50 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-filter], [data-shop], [data-edit], [data-paid], [data-cancel], [data-save], [data-refill]');
+    const el = e.target.closest('[data-view], [data-ifilter], [data-group], [data-step], [data-fill], [data-counts], [data-ofilter], [data-order], [data-shop], [data-edit], [data-paid], [data-cancel]');
     if (!el || el.disabled || state.busy) return;
     const d = el.dataset;
 
-    if (d.filter) {
-      state.filter = d.filter;
+    if (d.view) {
+      showView(d.view);
+    } else if (d.ifilter) {
+      state.itemFilter = d.ifilter;
+      render();
+    } else if (d.group) {
+      state.closed[d.group] = !state.closed[d.group];
+      render();
+    } else if (d.step) {
+      const id = Number(d.id);
+      setCount(id, Math.max(0, countOf(id) + Number(d.step)));
+    } else if (d.fill) {
+      const item = itemById(Number(d.fill));
+      if (item) setCount(item.id, item.par_level);
+    } else if (d.counts) {
+      if (d.counts === 'save') {
+        saveCounts();
+      } else {
+        state.counts = {};
+        render();
+      }
+    } else if (d.ofilter) {
+      state.orderFilter = d.ofilter;
       state.search = '';
       render();
-    } else if (d.shop) {
-      if (d.shop === 'copy') {
-        copyShoppingList();
-      } else {
-        state.showShopping = d.shop === 'open';
-        render();
-        if (state.showShopping) window.scrollTo(0, 0);
+    } else if (d.order) {
+      state.selected = d.order;
+      render();
+      if (window.matchMedia('(max-width: 900px)').matches) {
+        document.getElementById('orderDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+    } else if (d.shop) {
+      copyShoppingList();
     } else if (d.edit) {
-      openItemForm(d.edit === 'new' ? null : state.items.find(function (i) { return i.id === Number(d.edit); }));
+      openItemForm(d.edit === 'new' ? null : itemById(Number(d.edit)));
     } else if (d.paid) {
       act(d.paid, function () { return sw.db.rpc('mark_order_paid', { p_ref: d.paid }); }, 'Order ' + d.paid + ' marked as paid.');
     } else if (d.cancel) {
       if (!window.confirm('Cancel order ' + d.cancel + '? Its items go back into stock.')) return;
       act(d.cancel, function () { return sw.db.rpc('cancel_order', { p_ref: d.cancel, p_note: null }); }, 'Order ' + d.cancel + ' cancelled and stock put back.');
-    } else if (d.save || d.refill) {
-      const id = Number(d.save || d.refill);
-      const item = state.items.find(function (i) { return i.id === id; });
-      if (!item) return;
-      const value = d.refill ? item.par_level : Number(document.getElementById('count-' + id).value);
-      if (!Number.isInteger(value) || value < 0) {
-        state.error = 'Enter a whole number of 0 or more.';
-        render();
-        return;
-      }
-      act('item-' + id, function () {
-        return sw.db.rpc('set_stock', { p_item_id: id, p_new_stock: value, p_note: d.refill ? 'Refill to target' : 'Stock count' });
-      }, item.name + ': stock set to ' + value + '.');
     }
   });
 
@@ -542,13 +790,27 @@
     render();
   }
 
-  // Order search: update only the order list so the search box keeps focus
+  // Typing: searches update only their list so the box keeps focus; count boxes update in place
   app.addEventListener('input', function (e) {
-    if (e.target.id !== 'orderSearch') return;
-    state.search = e.target.value;
-    document.getElementById('orderList').innerHTML = renderOrderList();
-    const tabs = app.querySelector('.tabs');
-    if (tabs) tabs.classList.toggle('muted', Boolean(state.search.trim()));
+    const t = e.target;
+    if (t.id === 'orderSearch') {
+      state.search = t.value;
+      document.getElementById('orderList').innerHTML = renderOrderList();
+      const seg = app.querySelector('.seg');
+      if (seg) seg.classList.toggle('muted', Boolean(state.search.trim()));
+    } else if (t.id === 'itemSearch') {
+      state.itemSearch = t.value;
+      document.getElementById('stockList').innerHTML = renderStockList();
+    } else if (t.dataset && t.dataset.count) {
+      const v = Number(t.value);
+      if (t.value !== '' && Number.isInteger(v) && v >= 0) setCount(Number(t.dataset.count), v);
+    }
+  });
+
+  // A count box left empty or with a wrong number goes back to the last good count
+  app.addEventListener('change', function (e) {
+    const t = e.target;
+    if (t.dataset && t.dataset.count) t.value = countOf(Number(t.dataset.count));
   });
 
   // ---------- Start ----------
