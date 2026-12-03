@@ -1,0 +1,63 @@
+/* Stillwood Mini Pantry – owner screen */
+[hidden] { display: none !important; }
+
+.admin-tools { display: flex; align-items: center; gap: 14px; }
+.admin-tools h1 { font-size: 28px; }
+
+.login { display: flex; flex-direction: column; gap: 14px; max-width: 380px; margin: 48px auto; }
+.login h2 { font-size: 30px; }
+
+.owner { display: flex; flex-direction: column; gap: 16px; max-width: 1280px; margin: 0 auto; padding: 18px var(--gutter) 32px; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.kpi span { font-size: 13px; color: var(--mute); }
+.kpi b { display: block; font: 700 30px var(--serif); white-space: nowrap; }
+.kpi.alert b { color: var(--low); }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.panel-head h2 { font-size: 24px; }
+.mut { font-size: 12px; color: var(--mute); }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: 500; color: var(--mute); font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter { height: 8px; min-width: 60px; background: var(--sand); border-radius: 4px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--brown); }
+tr.low .meter i { background: var(--low); }
+.stock-edit { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.stock-edit input { width: 64px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 16px var(--sans); text-align: right; }
+
+.flag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; background: var(--sand); color: var(--mute); font: 500 12px var(--sans); white-space: nowrap; }
+.flag.low { background: var(--low-bg); color: var(--low); }
+.flag.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tab { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink); font: 500 13px var(--sans); cursor: pointer; }
+.tab.on { background: var(--brown); border-color: var(--brown); color: var(--brown-ink); }
+
+.order { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.order:last-child { border-bottom: 0; }
+.order-top { display: flex; justify-content: space-between; gap: 10px; }
+.order small { color: var(--mute); font-size: 13px; }
+.order-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.acts { display: flex; gap: 6px; }
+.empty { margin: 0; padding: 18px 0; text-align: center; color: var(--mute); }
+
+@media (max-width: 900px) {
+  .cols { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  .admin .sw-head { justify-content: space-between; }
+  .admin-tools h1 { display: none; }
+  .kpis { grid-template-columns: 1fr 1fr; }
+  .kpi b { font-size: 22px; }
+  .owner { padding: 14px 16px 28px; }
+  table { font-size: 13px; }
+  th, td { padding: 6px 4px; }
+  .hide-s { display: none; }
+}
