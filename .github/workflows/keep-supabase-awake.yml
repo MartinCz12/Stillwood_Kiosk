@@ -1,0 +1,44 @@
+# Keeps the free Supabase project from pausing between guest bookings.
+# Every 3 days it makes one small read (one row of the category list)
+# using the public URL and key already in js/config.js. Nothing is changed.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: '17 1 */3 * *'   # 01:17 UTC every 3rd day (09:17 in Manila)
+  workflow_dispatch:         # lets the developer run it by hand from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the repo
+        uses: actions/checkout@v4
+
+      - name: Read Supabase settings from js/config.js
+        id: cfg
+        run: |
+          url=$(grep -oP "supabaseUrl:\s*'\K[^']+" js/config.js || true)
+          key=$(grep -oP "supabaseAnonKey:\s*'\K[^']+" js/config.js || true)
+          if [ -z "$url" ] || [ -z "$key" ] || [[ "$url" == PASTE* ]] || [[ "$key" == PASTE* ]]; then
+            echo "Supabase URL or key is missing in js/config.js"
+            exit 1
+          fi
+          echo "::add-mask::$key"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Read one row of the category list
+        run: |
+          status=$(curl -s -o /dev/null -w '%{http_code}' \
+            "${{ steps.cfg.outputs.url }}/rest/v1/categories?select=id&limit=1" \
+            -H "apikey: ${{ steps.cfg.outputs.key }}")
+          echo "Supabase answered HTTP $status"
+          if [ "$status" != "200" ]; then
+            echo "Supabase did not answer normally. It may be paused: open the Supabase dashboard and restore the project."
+            exit 1
+          fi
