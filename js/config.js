@@ -3,8 +3,8 @@
 // The anon key is meant to be public: the database rules only let guests read
 // the item list and place orders through place_order().
 window.STILLWOOD_CONFIG = {
-  supabaseUrl: 'PASTE-YOUR-SUPABASE-PROJECT-URL-HERE',
-  supabaseAnonKey: 'PASTE-YOUR-SUPABASE-ANON-KEY-HERE',
+  supabaseUrl: 'https://dlcjvriyclfvlnptjysl.supabase.co',
+  supabaseAnonKey: 'sb_publishable_W0FiTPu6CFo17VfDd0urAA_X7leI0-R',
 
   // Payment QR images shown after an order is placed (developer adds the files).
   paymentQrs: [
