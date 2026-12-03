@@ -35,6 +35,8 @@
     orders: [],
     categories: [],
     filter: 'pending',   // 'pending' | 'paid' | 'cancelled' | 'all'
+    search: '',          // order search text (code or guest name)
+    showShopping: false, // shopping list panel open
     busy: '',            // key of the action running right now
     error: '',
     notice: ''
@@ -116,7 +118,7 @@
       sw.db.from('orders')
         .select('id, ref, guest_name, total, status, created_at, paid_at, order_items(item_name, qty, unit_price)')
         .order('created_at', { ascending: false })
-        .limit(100),
+        .limit(300),
       sw.db.from('categories')
         .select('id, name, icon, sort_order')
         .order('sort_order')
@@ -174,6 +176,56 @@
     </tr>`;
   }
 
+  // Active items below their target stock, in kiosk order, with how many to buy
+  function shoppingList() {
+    return state.items
+      .filter(function (i) { return i.is_active && i.stock < i.par_level; })
+      .slice()
+      .sort(function (a, b) {
+        const ca = a.categories ? a.categories.sort_order : 0;
+        const cb = b.categories ? b.categories.sort_order : 0;
+        return ca - cb || a.sort_order - b.sort_order;
+      })
+      .map(function (i) {
+        return { cat: i.categories ? i.categories.name : 'Other', name: i.name, unit: i.unit_label, need: i.par_level - i.stock };
+      });
+  }
+
+  function renderShopping() {
+    const list = shoppingList();
+    const total = list.reduce(function (s, l) { return s + l.need; }, 0);
+    let lastCat = '';
+    const rows = list.map(function (l) {
+      const head = l.cat !== lastCat ? `<li class="shop-cat">${sw.esc(l.cat)}</li>` : '';
+      lastCat = l.cat;
+      return head + `<li><span>${sw.esc(l.name)} <span class="mut">${sw.esc(l.unit)}</span></span><b>${l.need}</b></li>`;
+    }).join('');
+    return `<section class="panel">
+      <div class="panel-head">
+        <h2>Shopping list</h2>
+        <div class="acts">
+          ${list.length ? '<wa-button size="small" class="sw-primary" data-shop="copy"><i slot="start" class="fa-solid fa-copy"></i>Copy list</wa-button>' : ''}
+          <wa-button size="small" class="sw-ghost" data-shop="close"><i slot="start" class="fa-solid fa-xmark"></i>Close</wa-button>
+        </div>
+      </div>
+      ${list.length
+        ? `<p class="mut panel-note">Everything below its target stock, and how many to buy to fill the shelf · ${total} piece${total === 1 ? '' : 's'} in all</p><ul class="shop-list">${rows}</ul>`
+        : '<p class="empty">Everything is at its target stock. Nothing to buy.</p>'}
+    </section>`;
+  }
+
+  // Orders panel body: a search across all loaded orders, otherwise the chosen tab
+  function renderOrderList() {
+    const q = state.search.trim().toLowerCase();
+    const list = q
+      ? state.orders.filter(function (o) { return o.ref.toLowerCase().includes(q) || o.guest_name.toLowerCase().includes(q); })
+      : state.orders.filter(function (o) { return state.filter === 'all' || o.status === state.filter; });
+    if (list.length) return list.map(renderOrder).join('');
+    return q
+      ? `<p class="empty">No order matches "${sw.esc(state.search.trim())}" in the latest ${state.orders.length} orders.</p>`
+      : '<p class="empty">No orders here.</p>';
+  }
+
   function render() {
     const weekAgo = Date.now() - 7 * 86400000;
     const paidWeek = state.orders.filter(function (o) { return o.status === 'paid' && o.paid_at && new Date(o.paid_at).getTime() >= weekAgo; });
@@ -183,7 +235,6 @@
     const shelf = active.reduce(function (s, i) { return s + i.stock * i.price; }, 0);
     const sorted = active.slice().sort(function (a, b) { return a.stock / a.par_level - b.stock / b.par_level; });
     const hidden = state.items.filter(function (i) { return !i.is_active; });
-    const shown = state.orders.filter(function (o) { return state.filter === 'all' || o.status === state.filter; });
 
     app.innerHTML = `
       <div class="owner">
@@ -195,11 +246,15 @@
           <div class="kpi ${low.length ? 'alert' : ''}"><span>Low or sold out</span><b>${low.length} item${low.length === 1 ? '' : 's'}</b></div>
           <div class="kpi"><span>Stock on shelf, at selling price</span><b>${sw.peso(shelf)}</b></div>
         </div>
+        ${state.showShopping ? renderShopping() : ''}
         <div class="cols">
           <section class="panel">
             <div class="panel-head">
               <h2>Inventory</h2>
-              <wa-button size="small" class="sw-primary" data-edit="new"><i slot="start" class="fa-solid fa-plus"></i>Add item</wa-button>
+              <div class="acts">
+                <wa-button size="small" class="sw-ghost" data-shop="open"><i slot="start" class="fa-solid fa-cart-shopping"></i>Shopping list</wa-button>
+                <wa-button size="small" class="sw-primary" data-edit="new"><i slot="start" class="fa-solid fa-plus"></i>Add item</wa-button>
+              </div>
             </div>
             <p class="mut panel-note">Most urgent first · full bar = target stock</p>
             <div class="scroll"><table>
@@ -216,11 +271,15 @@
           <section class="panel">
             <div class="panel-head">
               <h2>Orders</h2>
-              <div class="tabs">${Object.keys(FILTER_LABELS).map(function (f) {
+              <div class="tabs${state.search.trim() ? ' muted' : ''}">${Object.keys(FILTER_LABELS).map(function (f) {
                 return `<button class="tab ${state.filter === f ? 'on' : ''}" data-filter="${f}">${FILTER_LABELS[f]}</button>`;
               }).join('')}</div>
             </div>
-            ${shown.length ? shown.map(renderOrder).join('') : '<p class="empty">No orders here.</p>'}
+            <div class="order-search">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="search" id="orderSearch" placeholder="Find an order code or guest name" value="${sw.esc(state.search)}" autocomplete="off" aria-label="Find an order code or guest name">
+            </div>
+            <div id="orderList">${renderOrderList()}</div>
           </section>
         </div>
       </div>`;
@@ -420,13 +479,22 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-filter], [data-edit], [data-paid], [data-cancel], [data-save], [data-refill]');
+    const el = e.target.closest('[data-filter], [data-shop], [data-edit], [data-paid], [data-cancel], [data-save], [data-refill]');
     if (!el || el.disabled || state.busy) return;
     const d = el.dataset;
 
     if (d.filter) {
       state.filter = d.filter;
+      state.search = '';
       render();
+    } else if (d.shop) {
+      if (d.shop === 'copy') {
+        copyShoppingList();
+      } else {
+        state.showShopping = d.shop === 'open';
+        render();
+        if (state.showShopping) window.scrollTo(0, 0);
+      }
     } else if (d.edit) {
       openItemForm(d.edit === 'new' ? null : state.items.find(function (i) { return i.id === Number(d.edit); }));
     } else if (d.paid) {
@@ -448,6 +516,39 @@
         return sw.db.rpc('set_stock', { p_item_id: id, p_new_stock: value, p_note: d.refill ? 'Refill to target' : 'Stock count' });
       }, item.name + ': stock set to ' + value + '.');
     }
+  });
+
+  // Copy the shopping list as plain text (for a note or a chat)
+  async function copyShoppingList() {
+    const list = shoppingList();
+    const total = list.reduce(function (s, l) { return s + l.need; }, 0);
+    const day = new Date().toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric' });
+    const lines = ['Stillwood Mini Pantry – shopping list (' + day + ')'];
+    let lastCat = '';
+    list.forEach(function (l) {
+      if (l.cat !== lastCat) { lines.push('', l.cat); lastCat = l.cat; }
+      lines.push('- ' + l.name + ' (' + l.unit + '): ' + l.need);
+    });
+    lines.push('', 'Total: ' + total + ' piece' + (total === 1 ? '' : 's'));
+
+    state.error = '';
+    state.notice = '';
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      state.notice = 'Shopping list copied. Paste it into a note or chat.';
+    } catch (e) {
+      state.error = 'Could not copy on this device. Take a screenshot of the list instead.';
+    }
+    render();
+  }
+
+  // Order search: update only the order list so the search box keeps focus
+  app.addEventListener('input', function (e) {
+    if (e.target.id !== 'orderSearch') return;
+    state.search = e.target.value;
+    document.getElementById('orderList').innerHTML = renderOrderList();
+    const tabs = app.querySelector('.tabs');
+    if (tabs) tabs.classList.toggle('muted', Boolean(state.search.trim()));
   });
 
   // ---------- Start ----------
