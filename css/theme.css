@@ -1,0 +1,75 @@
+/* Stillwood Stay – shared look (guest kiosk now, owner screen in Phase 3) */
+:root {
+  color-scheme: light;
+  --bg: #f8f2e9;
+  --card: #fffdf9;
+  --sand: #f0e4d3;
+  --ink: #3b2517;
+  --mute: #7a6151;
+  --line: #eadcc9;
+  --brown: #7a4f2e;
+  --brown-ink: #fff8ef;
+  --low: #a8432a;
+  --low-bg: #f8e4db;
+  --ok: #5b7a3e;
+  --serif: "Cormorant Garamond", Georgia, serif;
+  --sans: "Jost", system-ui, sans-serif;
+  --gutter: max(4vw, 16px);
+}
+
+* { box-sizing: border-box; min-width: 0; }
+
+html, body { margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.5 var(--sans);
+  overflow-x: clip;
+}
+
+h1, h2, h3 {
+  font-family: var(--serif);
+  font-weight: 600;
+  line-height: 1.05;
+  margin: 0;
+}
+
+/* ---------- Header with the Stillwood wordmark ---------- */
+.sw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px)) 14px max(var(--gutter), env(safe-area-inset-left, 0px));
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+.sw-brand { display: flex; flex-direction: column; align-items: center; color: var(--brown); }
+.sw-brand svg { width: 96px; height: 16px; }
+.sw-brand b { font: 600 24px var(--serif); letter-spacing: .16em; color: var(--ink); }
+.sw-brand small { font: 500 10px var(--sans); letter-spacing: .28em; color: var(--brown); }
+.sw-hello { text-align: right; }
+.sw-hello h1 { font-size: 28px; }
+.sw-hello small { color: var(--mute); font-size: 14px; }
+
+/* ---------- Web Awesome components in Stillwood colours ---------- */
+wa-button.sw-primary::part(base) { background: var(--brown); border-color: var(--brown); color: var(--brown-ink); font-family: var(--sans); font-weight: 500; }
+wa-button.sw-primary:hover::part(base) { filter: brightness(1.1); }
+wa-button.sw-ghost::part(base) { background: transparent; border: 1px solid var(--brown); color: var(--brown); font-family: var(--sans); font-weight: 500; }
+wa-input::part(form-control-label) { color: var(--mute); font-size: 13px; }
+wa-input::part(base) { background: var(--bg); border-color: var(--line); }
+wa-input::part(input) { font: 16px var(--sans); color: var(--ink); }
+
+/* ---------- Shared pieces ---------- */
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+.price { font: 700 19px var(--serif); color: var(--ink); white-space: nowrap; }
+.total { display: flex; justify-content: space-between; align-items: baseline; font: 700 26px var(--serif); border-top: 1px solid var(--line); padding-top: 10px; }
+.state { display: grid; place-items: center; gap: 14px; text-align: center; padding: 60px var(--gutter); color: var(--mute); }
+.state wa-spinner { font-size: 40px; }
+.state wa-callout { max-width: 460px; text-align: left; }
+
+@media (max-width: 600px) {
+  .sw-head { justify-content: center; }
+  .sw-hello { display: none; }
+}
