@@ -5,9 +5,35 @@
   const app = document.getElementById('app');
   const signOutBtn = document.getElementById('signOut');
 
+  // Add / edit item form (one dialog, filled in each time it opens)
+  const dialog = document.createElement('dialog');
+  dialog.className = 'item-dialog';
+  document.body.appendChild(dialog);
+  let editing = null;      // item being edited, or null when adding a new one
+  let dialogBusy = false;
+
+  // Font Awesome icons the owner can pick for an item: [class, label]
+  const ICONS = [
+    ['fa-mug-hot', 'Hot drink'],
+    ['fa-mug-saucer', 'Coffee'],
+    ['fa-cubes-stacked', 'Sugar / creamer'],
+    ['fa-bowl-food', 'Noodles'],
+    ['fa-bowl-rice', 'Cup noodles'],
+    ['fa-pepper-hot', 'Spicy'],
+    ['fa-cookie-bite', 'Chips'],
+    ['fa-seedling', 'Nuts'],
+    ['fa-bottle-water', 'Water'],
+    ['fa-glass-water', 'Can / glass'],
+    ['fa-prescription-bottle', 'Small bottle'],
+    ['fa-candy-cane', 'Sweets'],
+    ['fa-cookie', 'Cookies'],
+    ['fa-box', 'Other']
+  ];
+
   const state = {
     items: [],
     orders: [],
+    categories: [],
     filter: 'pending',   // 'pending' | 'paid' | 'cancelled' | 'all'
     busy: '',            // key of the action running right now
     error: '',
@@ -69,12 +95,13 @@
     clearInterval(refreshTimer);
     refreshTimer = setInterval(function () {
       const typing = document.activeElement && document.activeElement.matches('input');
-      if (!state.busy && !typing) refresh();
+      if (!state.busy && !typing && !dialog.open) refresh();
     }, 60000);
   }
 
   signOutBtn.addEventListener('click', async function () {
     clearInterval(refreshTimer);
+    if (dialog.open) dialog.close();
     await sw.db.auth.signOut();
     renderLogin('');
   });
@@ -83,15 +110,18 @@
   async function refresh() {
     const r = await Promise.all([
       sw.db.from('items')
-        .select('id, name, unit_label, price, stock, par_level, price_verified, is_active, sort_order, categories(name, sort_order)')
+        .select('id, category_id, name, unit_label, price, stock, par_level, icon, price_verified, is_active, sort_order, categories(name, sort_order)')
         .order('category_id')
         .order('sort_order'),
       sw.db.from('orders')
         .select('id, ref, guest_name, total, status, created_at, paid_at, order_items(item_name, qty, unit_price)')
         .order('created_at', { ascending: false })
-        .limit(100)
+        .limit(100),
+      sw.db.from('categories')
+        .select('id, name, icon, sort_order')
+        .order('sort_order')
     ]);
-    if (r[0].error || r[1].error) {
+    if (r[0].error || r[1].error || r[2].error) {
       state.error = 'Could not load the latest data. Check the internet and try again.';
       render();
       return;
@@ -99,6 +129,7 @@
     state.error = '';
     state.items = r[0].data.map(function (i) { return Object.assign({}, i, { price: Number(i.price) }); });
     state.orders = r[1].data.map(function (o) { return Object.assign({}, o, { total: Number(o.total) }); });
+    state.categories = r[2].data;
     render();
   }
 
@@ -130,7 +161,7 @@
     const pct = Math.min(100, Math.round(i.stock / i.par_level * 100));
     const flag = i.stock === 0 ? '<br><span class="flag low">Sold out</span>' : low ? '<br><span class="flag low">Low</span>' : '';
     return `<tr class="${low ? 'low' : ''}">
-      <td>${sw.esc(i.name)} <span class="mut">${sw.esc(i.unit_label)}</span><br>
+      <td>${sw.esc(i.name)} <span class="mut">${sw.esc(i.unit_label)}</span><button class="link-btn" data-edit="${i.id}" aria-label="Edit ${sw.esc(i.name)}"><i class="fa-solid fa-pen"></i>Edit</button><br>
         <span class="mut">${sw.esc(i.categories ? i.categories.name : '')}${i.price_verified ? '' : ' · price to verify'}</span></td>
       <td class="n hide-s">${sw.peso(i.price)}</td>
       <td class="n">${i.stock} / ${i.par_level}${flag}</td>
@@ -151,6 +182,7 @@
     const low = active.filter(isLow);
     const shelf = active.reduce(function (s, i) { return s + i.stock * i.price; }, 0);
     const sorted = active.slice().sort(function (a, b) { return a.stock / a.par_level - b.stock / b.par_level; });
+    const hidden = state.items.filter(function (i) { return !i.is_active; });
     const shown = state.orders.filter(function (o) { return state.filter === 'all' || o.status === state.filter; });
 
     app.innerHTML = `
@@ -165,11 +197,21 @@
         </div>
         <div class="cols">
           <section class="panel">
-            <div class="panel-head"><h2>Inventory</h2><span class="mut">Most urgent first · full bar = target stock</span></div>
+            <div class="panel-head">
+              <h2>Inventory</h2>
+              <wa-button size="small" class="sw-primary" data-edit="new"><i slot="start" class="fa-solid fa-plus"></i>Add item</wa-button>
+            </div>
+            <p class="mut panel-note">Most urgent first · full bar = target stock</p>
             <div class="scroll"><table>
               <thead><tr><th>Item</th><th class="hide-s">Price</th><th>Stock</th><th class="hide-s">Level</th><th></th></tr></thead>
               <tbody>${sorted.map(renderRow).join('')}</tbody>
             </table></div>
+            ${hidden.length ? `<details class="hidden-items">
+              <summary>Hidden from the kiosk (${hidden.length})</summary>
+              <ul>${hidden.map(function (i) {
+                return `<li><span>${sw.esc(i.name)} <span class="mut">${sw.esc(i.unit_label)}</span></span><button class="link-btn" data-edit="${i.id}" aria-label="Edit ${sw.esc(i.name)}"><i class="fa-solid fa-pen"></i>Edit</button></li>`;
+              }).join('')}</ul>
+            </details>` : ''}
           </section>
           <section class="panel">
             <div class="panel-head">
@@ -183,6 +225,180 @@
         </div>
       </div>`;
   }
+
+  // ---------- Add / edit / delete items ----------
+  const categoryIcon = function (id) {
+    const c = state.categories.find(function (x) { return x.id === Number(id); });
+    return c && c.icon ? c.icon : 'fa-box';
+  };
+
+  function openItemForm(item) {
+    if (!state.categories.length) {
+      state.error = 'Categories have not loaded yet. Try again in a moment.';
+      render();
+      return;
+    }
+    editing = item || null;
+    const it = item || {
+      name: '', unit_label: '1 pack', price: '', category_id: state.categories[0].id,
+      par_level: 10, icon: '', price_verified: true, is_active: true
+    };
+    const iconNow = it.icon || categoryIcon(it.category_id);
+    const iconList = ICONS.some(function (x) { return x[0] === iconNow; }) ? ICONS : ICONS.concat([[iconNow, iconNow]]);
+
+    dialog.innerHTML = `
+      <div class="item-form">
+        <h2>${item ? 'Edit item' : 'Add item'}</h2>
+        <div class="form-error" id="itemError" hidden></div>
+        <wa-input id="fName" label="Name" maxlength="80" value="${sw.esc(it.name)}" required></wa-input>
+        <div class="form-row">
+          <wa-input id="fUnit" label="Size" placeholder="e.g. 1 pack" maxlength="40" value="${sw.esc(it.unit_label)}" required></wa-input>
+          <wa-input id="fPrice" type="number" label="Price (₱)" min="0" step="0.01" inputmode="decimal" value="${sw.esc(it.price)}" required></wa-input>
+        </div>
+        <div class="form-row">
+          <label class="field">Category
+            <select id="fCat">${state.categories.map(function (c) {
+              return `<option value="${c.id}" ${c.id === it.category_id ? 'selected' : ''}>${sw.esc(c.name)}</option>`;
+            }).join('')}</select>
+          </label>
+          <wa-input id="fPar" type="number" label="Target stock (full shelf)" min="1" step="1" inputmode="numeric" value="${sw.esc(it.par_level)}" required></wa-input>
+        </div>
+        <label class="field">Icon
+          <span class="icon-pick">
+            <i id="fIconPreview" class="fa-solid ${sw.esc(iconNow)}"></i>
+            <select id="fIcon">${iconList.map(function (x) {
+              return `<option value="${sw.esc(x[0])}" ${x[0] === iconNow ? 'selected' : ''}>${sw.esc(x[1])}</option>`;
+            }).join('')}</select>
+          </span>
+        </label>
+        <label class="check"><input type="checkbox" id="fVerified" ${it.price_verified ? 'checked' : ''}>Price is confirmed</label>
+        <label class="check"><input type="checkbox" id="fActive" ${it.is_active ? 'checked' : ''}>Show on the guest kiosk</label>
+        <p class="mut">${item
+          ? 'Stock is not changed here. Use Save or Refill in the inventory list. Current stock: ' + item.stock + '.'
+          : 'New items start with 0 in stock. Use Save or Refill in the inventory list after adding.'}</p>
+        <div class="form-acts">
+          ${item ? '<wa-button size="small" class="sw-ghost danger" id="fDelete"><i slot="start" class="fa-solid fa-trash"></i>Delete</wa-button>' : ''}
+          <span class="spacer"></span>
+          <wa-button class="sw-ghost" id="fCancel">Cancel</wa-button>
+          <wa-button class="sw-primary" id="fSave"><i slot="start" class="fa-solid fa-check"></i>Save</wa-button>
+        </div>
+      </div>`;
+    dialog.showModal();
+  }
+
+  function formError(message) {
+    const box = document.getElementById('itemError');
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  function itemErrorMessage(error) {
+    if (error.code === '23505') return 'An item with this name and size already exists.';
+    if (error.code === '23503') return 'This item has sales or stock history, so it cannot be deleted. Untick "Show on the guest kiosk" to hide it instead.';
+    if (error.code === '23514') return 'Check the price (0 or more) and target stock (1 or more).';
+    if (error.code === '42501') return 'The database refused this change (permission). Tell the developer.';
+    return 'That did not go through. Check the internet and try again.';
+  }
+
+  function setDialogBusy(on) {
+    dialogBusy = on;
+    ['fSave', 'fDelete', 'fCancel'].forEach(function (id) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = on;
+    });
+    const save = document.getElementById('fSave');
+    if (save) save.loading = on;
+  }
+
+  async function saveItem() {
+    const text = function (id) {
+      const v = document.getElementById(id).value;
+      return String(v == null ? '' : v).trim();
+    };
+    const name = text('fName');
+    const unit = text('fUnit');
+    const priceText = text('fPrice');
+    const price = Number(priceText);
+    const par = Number(text('fPar'));
+    const categoryId = Number(document.getElementById('fCat').value);
+
+    formError('');
+    if (!name || !unit) { formError('Enter a name and a size.'); return; }
+    if (priceText === '' || !Number.isFinite(price) || price < 0) { formError('Enter a price of 0 or more.'); return; }
+    if (!Number.isInteger(par) || par < 1) { formError('Target stock must be a whole number of 1 or more.'); return; }
+
+    const payload = {
+      name: name,
+      unit_label: unit,
+      price: Math.round(price * 100) / 100,
+      category_id: categoryId,
+      par_level: par,
+      icon: document.getElementById('fIcon').value,
+      price_verified: document.getElementById('fVerified').checked,
+      is_active: document.getElementById('fActive').checked
+    };
+
+    const wasEditing = Boolean(editing);
+    setDialogBusy(true);
+    let res;
+    if (wasEditing) {
+      res = await sw.db.from('items').update(payload).eq('id', editing.id);
+    } else {
+      // New items go to the end of their category
+      const last = state.items
+        .filter(function (i) { return i.category_id === categoryId; })
+        .reduce(function (m, i) { return Math.max(m, i.sort_order); }, 0);
+      payload.sort_order = last + 1;
+      res = await sw.db.from('items').insert(payload);
+    }
+    setDialogBusy(false);
+    if (res.error) { formError(itemErrorMessage(res.error)); return; }
+
+    dialog.close();
+    state.error = '';
+    state.notice = (wasEditing ? 'Saved changes to ' : 'Added ') + name + '.';
+    await refresh();
+  }
+
+  async function deleteItem() {
+    if (!editing) return;
+    const name = editing.name;
+    if (!window.confirm('Delete ' + name + ' for good? This cannot be undone.')) return;
+    setDialogBusy(true);
+    const res = await sw.db.from('items').delete().eq('id', editing.id);
+    setDialogBusy(false);
+    if (res.error) { formError(itemErrorMessage(res.error)); return; }
+
+    dialog.close();
+    state.error = '';
+    state.notice = name + ' deleted.';
+    await refresh();
+  }
+
+  dialog.addEventListener('click', function (e) {
+    if (dialogBusy) return;
+    const el = e.target.closest('#fSave, #fCancel, #fDelete');
+    if (!el) return;
+    if (el.id === 'fSave') saveItem();
+    else if (el.id === 'fDelete') deleteItem();
+    else dialog.close();
+  });
+
+  dialog.addEventListener('change', function (e) {
+    if (e.target.id === 'fIcon') {
+      document.getElementById('fIconPreview').className = 'fa-solid ' + e.target.value;
+    }
+  });
+
+  // Esc closes the form, except while it is saving
+  dialog.addEventListener('cancel', function (e) {
+    if (dialogBusy) e.preventDefault();
+  });
+
+  dialog.addEventListener('close', function () {
+    editing = null;
+  });
 
   // ---------- Actions ----------
   async function act(key, call, doneMessage) {
@@ -204,13 +420,15 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-filter], [data-paid], [data-cancel], [data-save], [data-refill]');
+    const el = e.target.closest('[data-filter], [data-edit], [data-paid], [data-cancel], [data-save], [data-refill]');
     if (!el || el.disabled || state.busy) return;
     const d = el.dataset;
 
     if (d.filter) {
       state.filter = d.filter;
       render();
+    } else if (d.edit) {
+      openItemForm(d.edit === 'new' ? null : state.items.find(function (i) { return i.id === Number(d.edit); }));
     } else if (d.paid) {
       act(d.paid, function () { return sw.db.rpc('mark_order_paid', { p_ref: d.paid }); }, 'Order ' + d.paid + ' marked as paid.');
     } else if (d.cancel) {

@@ -61,3 +61,35 @@ tr.low .meter i { background: var(--low); }
   th, td { padding: 6px 4px; }
   .hide-s { display: none; }
 }
+
+/* ---------- Add / edit item form ---------- */
+.panel-note { margin: -4px 0 8px; }
+.item-dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100svh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 20px 50px rgba(59, 37, 23, .25); }
+.item-dialog::backdrop { background: rgba(59, 37, 23, .35); }
+.item-form { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.item-form h2 { font-size: 28px; }
+.item-form p.mut { margin: 0; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; color: var(--mute); font-size: 13px; }
+.field select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 16px var(--sans); }
+.icon-pick { display: flex; align-items: center; gap: 10px; }
+.icon-pick i { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--sand); color: var(--brown); font-size: 18px; }
+.icon-pick select { flex: 1; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--brown); }
+.form-error { padding: 8px 12px; border-radius: 8px; background: var(--low-bg); color: var(--low); font-size: 14px; }
+.form-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.form-acts .spacer { flex: 1; }
+wa-button.sw-ghost.danger::part(base) { border-color: var(--low); color: var(--low); }
+
+.link-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--brown); font: 500 12px var(--sans); cursor: pointer; }
+.link-btn:hover { background: var(--sand); }
+
+.hidden-items { margin-top: 14px; }
+.hidden-items summary { cursor: pointer; color: var(--mute); font-size: 14px; }
+.hidden-items ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.hidden-items li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+
+@media (max-width: 600px) {
+  .form-row { grid-template-columns: 1fr; }
+}
