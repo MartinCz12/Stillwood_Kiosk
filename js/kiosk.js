@@ -1,6 +1,8 @@
 // Stillwood Mini Pantry – guest kiosk.
-// Guests pick items and place the order (stock is taken off right away),
-// then pay by QR and send proof in Airbnb chat. The owner marks it paid later.
+// Guests pick items, see the total and the payment QR codes, pay, then tap
+// "I've paid". Only then is the order saved (and stock taken off). The guest
+// gets an order code to send with the payment screenshot in Airbnb chat, and
+// the owner marks the order paid after checking the proof.
 (function () {
   const sw = window.sw;
   const app = document.getElementById('app');
@@ -11,11 +13,13 @@
     cart: {},          // item id -> qty
     cat: 'all',        // 'all' or a category id as text
     guestName: '',
-    stage: 'shop',     // 'shop' | 'pay'
+    stage: 'shop',     // 'shop' | 'pay' | 'done'
     showCart: false,   // phone layout: order panel open
-    placing: false,
-    error: '',
-    placed: null       // { ref, total, name, lines: [{ name, price, qty }] }
+    working: false,    // checking stock or saving the order
+    error: '',         // message shown in the cart
+    payError: '',      // message shown on the pay screen
+    paying: null,      // { name, total, lines: [{ id, name, price, qty }] } while on the pay screen (not saved yet)
+    placed: null       // { ref, total, shown, name } after "I've paid" saved the order
   };
   let resetTimer = null;
 
@@ -28,6 +32,9 @@
   const cartCount = function () { return cartLines().reduce(function (s, l) { return s + l[1]; }, 0); };
   const cartTotal = function () { return cartLines().reduce(function (s, l) { return s + itemById(l[0]).price * l[1]; }, 0); };
   const shortName = function (name) { return name.split(' & ')[0]; };
+  const callout = function (text) {
+    return `<wa-callout variant="danger" appearance="filled-outlined" size="small"><i slot="icon" class="fa-solid fa-circle-exclamation"></i>${sw.esc(text)}</wa-callout>`;
+  };
 
   // ---------- Data ----------
   async function loadPantry() {
@@ -100,8 +107,8 @@
     </div>`;
   }
 
-  function canPlaceOrder() {
-    return cartLines().length > 0 && state.guestName.trim().length > 0 && !state.placing;
+  function canPay() {
+    return cartLines().length > 0 && state.guestName.trim().length > 0 && !state.working;
   }
 
   function renderShop() {
@@ -109,6 +116,7 @@
     const total = cartTotal();
     const count = cartCount();
     const shown = state.categories.filter(function (c) { return state.cat === 'all' || String(c.id) === state.cat; });
+
     app.innerHTML = `
       <div class="kiosk">
         <div class="shelf">
@@ -132,9 +140,9 @@
           </div>
           <div class="total"><span>Total</span><span>${sw.peso(total)}</span></div>
           <wa-input id="guestName" label="Last name on the booking" placeholder="e.g. Santos" maxlength="80" autocomplete="off"></wa-input>
-          ${state.error ? `<wa-callout variant="danger" appearance="filled-outlined" size="small"><i slot="icon" class="fa-solid fa-circle-exclamation"></i>${sw.esc(state.error)}</wa-callout>` : ''}
-          <wa-button class="sw-primary" id="placeOrder" ${canPlaceOrder() ? '' : 'disabled'} ${state.placing ? 'loading' : ''}>
-            <i slot="start" class="fa-solid fa-qrcode"></i>Place order · ${sw.peso(total)}
+          ${state.error ? callout(state.error) : ''}
+          <wa-button class="sw-primary" id="toPay" ${canPay() ? '' : 'disabled'} ${state.working ? 'loading' : ''}>
+            <i slot="start" class="fa-solid fa-qrcode"></i>Pay ${sw.peso(total)}
           </wa-button>
           ${lines.length ? '<wa-button class="sw-ghost" data-action="clear"><i slot="start" class="fa-solid fa-rotate-left"></i>Clear order</wa-button>' : ''}
         </aside>
@@ -149,12 +157,13 @@
     input.value = state.guestName;
     input.addEventListener('input', function () {
       state.guestName = input.value || '';
-      document.getElementById('placeOrder').disabled = !canPlaceOrder();
+      document.getElementById('toPay').disabled = !canPay();
     });
   }
 
+  // Pay screen: nothing is saved yet
   function renderPay() {
-    const p = state.placed;
+    const p = state.paying;
     const qrs = (sw.config.paymentQrs || []).map(function (q) {
       return `<figure class="qr"><img src="${sw.esc(q.src)}" alt="${sw.esc(q.label)}"><figcaption>${sw.esc(q.label)}</figcaption></figure>`;
     }).join('');
@@ -162,18 +171,23 @@
     app.innerHTML = `
       <div class="pay">
         <section class="panel">
-          <h2>Thank you, ${sw.esc(p.name)}!</h2>
-          <p class="lead">Please pay <b>${sw.peso(p.total)}</b> now.</p>
+          <h2>Scan to pay ${sw.peso(p.total)}</h2>
           <ol class="how">
             <li>Scan one of the payment QR codes below.</li>
             <li>Pay exactly <b>${sw.peso(p.total)}</b>.</li>
-            <li>Send your payment screenshot through Airbnb chat with your order code <b>${sw.esc(p.ref)}</b>.</li>
+            <li>When your payment has gone through, tap <b>I've paid</b>.</li>
           </ol>
           <div class="qrs">${qrs}</div>
-          <wa-button class="sw-primary" data-action="finish"><i slot="start" class="fa-solid fa-check"></i>Done, back to pantry</wa-button>
+          ${state.payError ? callout(state.payError) : ''}
+          <div class="pay-acts">
+            <wa-button class="sw-primary" data-action="paid" ${state.working ? 'loading' : ''}><i slot="start" class="fa-solid fa-check"></i>I've paid</wa-button>
+            <wa-button class="sw-ghost" data-action="back" ${state.working ? 'disabled' : ''}><i slot="start" class="fa-solid fa-arrow-left"></i>Back to my order</wa-button>
+          </div>
+          <p class="note">Your order is saved only after you tap "I've paid".</p>
         </section>
         <section class="panel">
-          <h2 class="sum-head">Order summary <span class="ref">${sw.esc(p.ref)}</span></h2>
+          <h2>Order summary</h2>
+          <p class="note">For ${sw.esc(p.name)}</p>
           <div class="sum">
             ${p.lines.map(function (l) { return `<div><span>${l.qty}× ${sw.esc(l.name)}</span><span>${sw.peso(l.price * l.qty)}</span></div>`; }).join('')}
           </div>
@@ -182,33 +196,91 @@
       </div>`;
   }
 
+  // Thank-you screen: the order is saved and waiting for the owner to check the proof
+  function renderDone() {
+    const p = state.placed;
+    app.innerHTML = `
+      <div class="done">
+        <section class="panel">
+          <div class="done-tick"><i class="fa-solid fa-heart"></i></div>
+          <h2>Thank you, ${sw.esc(p.name)}!</h2>
+          <p>Your order code is</p>
+          <p class="ref big">${sw.esc(p.ref)}</p>
+          <p>Please send your <b>payment screenshot</b> through <b>Airbnb chat</b> with this code. We'll confirm it shortly.</p>
+          ${p.total !== p.shown ? `<p class="note">Prices changed while you were paying. The saved total is ${sw.peso(p.total)}; we'll sort out any difference in Airbnb chat.</p>` : ''}
+          <wa-button class="sw-primary" data-action="finish"><i slot="start" class="fa-solid fa-check"></i>Done, back to pantry</wa-button>
+        </section>
+      </div>`;
+  }
+
   function render() {
-    if (state.stage === 'pay' && state.placed) renderPay();
+    if (state.stage === 'pay' && state.paying) renderPay();
+    else if (state.stage === 'done' && state.placed) renderDone();
     else renderShop();
   }
 
   // ---------- Actions ----------
-  async function placeOrder() {
-    const lines = cartLines();
-    const name = state.guestName.trim();
-    if (!lines.length || !name || state.placing) return;
+  function startResetTimer() {
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(finish, (sw.config.resetAfterMinutes || 10) * 60000);
+  }
 
-    state.placing = true;
+  // Cart → pay screen: re-check stock first, save nothing
+  async function goToPay() {
+    if (!canPay()) return;
+    const before = JSON.stringify(cartLines());
+    state.working = true;
     state.error = '';
+    render();
+    try {
+      await loadPantry();
+    } catch (e) {
+      state.working = false;
+      state.error = 'We could not reach the pantry. Please check the internet and try again.';
+      render();
+      return;
+    }
+    state.working = false;
+    if (JSON.stringify(cartLines()) !== before) {
+      state.error = 'Some items just ran out, so your order was updated. Please check it before paying.';
+      render();
+      return;
+    }
+
+    state.paying = {
+      name: state.guestName.trim(),
+      total: cartTotal(),
+      lines: cartLines().map(function (l) {
+        const i = itemById(l[0]);
+        return { id: i.id, name: i.name, price: i.price, qty: l[1] };
+      })
+    };
+    state.payError = '';
+    state.showCart = false;
+    state.stage = 'pay';
+    render();
+    window.scrollTo(0, 0);
+    startResetTimer();
+  }
+
+  // "I've paid" → save the order (stock is taken off now)
+  async function confirmPaid() {
+    const p = state.paying;
+    if (!p || state.working) return;
+    state.working = true;
+    state.payError = '';
     render();
 
     const res = await sw.db.rpc('place_order', {
-      p_guest_name: name,
-      p_items: lines.map(function (l) { return { item_id: l[0], qty: l[1] }; })
+      p_guest_name: p.name,
+      p_items: p.lines.map(function (l) { return { item_id: l.id, qty: l.qty }; })
     });
-    state.placing = false;
+    state.working = false;
 
     if (res.error || !res.data || !res.data.length) {
       // P0001 = a message written for guests in place_order (sold out, empty order, missing name)
-      state.error = res.error && res.error.code === 'P0001'
-        ? res.error.message
-        : 'We could not place the order. Please check the internet and try again.';
-      try { await loadPantry(); } catch (e) { /* keep the list we have */ }
+      const why = res.error && res.error.code === 'P0001' ? res.error.message + ' ' : 'We could not save your order. ';
+      state.payError = why + 'If you already paid, please message us in Airbnb chat and we will sort it out.';
       render();
       return;
     }
@@ -216,26 +288,40 @@
     state.placed = {
       ref: res.data[0].order_ref,
       total: Number(res.data[0].order_total),
-      name: name,
-      lines: lines.map(function (l) { const i = itemById(l[0]); return { name: i.name, price: i.price, qty: l[1] }; })
+      shown: p.total,
+      name: p.name
     };
     state.cart = {};
-    state.showCart = false;
-    state.stage = 'pay';
+    state.paying = null;
+    state.stage = 'done';
     render();
     window.scrollTo(0, 0);
-
-    clearTimeout(resetTimer);
-    resetTimer = setTimeout(finish, (sw.config.resetAfterMinutes || 10) * 60000);
+    startResetTimer();
     loadPantry().catch(function () { /* refreshed again on Done */ });
   }
 
+  // Pay screen → back to the cart, keeping the order and name (nothing was saved)
+  function backToOrder() {
+    clearTimeout(resetTimer);
+    state.paying = null;
+    state.payError = '';
+    state.stage = 'shop';
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  // Start over for the next guest (also runs on its own after the reset time)
   function finish() {
     clearTimeout(resetTimer);
+    state.cart = {};
+    state.paying = null;
     state.placed = null;
     state.stage = 'shop';
     state.guestName = '';
     state.error = '';
+    state.payError = '';
+    state.working = false;
+    state.showCart = false;
     state.cat = 'all';
     render();
     window.scrollTo(0, 0);
@@ -243,7 +329,7 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-cat], [data-add], [data-dec], [data-action], #placeOrder');
+    const el = e.target.closest('[data-cat], [data-add], [data-dec], [data-action], #toPay');
     if (!el || el.disabled) return;
 
     if (el.dataset.cat) {
@@ -261,13 +347,15 @@
       const id = Number(el.dataset.dec);
       state.cart[id] = Math.max(0, (state.cart[id] || 0) - 1);
       render();
-    } else if (el.id === 'placeOrder') {
-      placeOrder();
+    } else if (el.id === 'toPay') {
+      goToPay();
     } else {
       switch (el.dataset.action) {
         case 'open-cart': state.showCart = true; render(); break;
         case 'close-cart': state.showCart = false; render(); break;
         case 'clear': state.cart = {}; state.error = ''; render(); break;
+        case 'paid': confirmPaid(); break;
+        case 'back': if (!state.working) backToOrder(); break;
         case 'finish': finish(); break;
         case 'retry': start(); break;
       }

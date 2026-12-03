@@ -44,6 +44,18 @@
 .ref { font: 700 26px var(--serif); letter-spacing: .04em; color: var(--brown); }
 .sum { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; font-size: 15px; }
 .sum div { display: flex; justify-content: space-between; gap: 8px; }
+.pay-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.pay wa-callout { margin-bottom: 12px; }
+.pay .note, .done .note { margin: 8px 0 0; color: var(--mute); font-size: 13px; }
+
+/* ---------- Thank-you screen ---------- */
+.done { max-width: 560px; margin: 0 auto; padding: 32px var(--gutter); text-align: center; }
+.done .panel { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 22px; }
+.done h2 { font-size: 34px; }
+.done p { margin: 0; }
+.done-tick { display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: 6px; border-radius: 50%; background: var(--sand); color: var(--brown); font-size: 30px; }
+.ref.big { margin: 2px 0 8px; font-size: 40px; }
+.done wa-button { margin-top: 14px; }
 
 @media (max-width: 860px) {
   .kiosk, .pay { grid-template-columns: 1fr; }

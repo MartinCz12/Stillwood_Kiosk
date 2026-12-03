@@ -142,7 +142,7 @@
       ? '<span class="flag ok"><i class="fa-solid fa-check"></i>Paid</span>'
       : o.status === 'cancelled'
         ? '<span class="flag">Cancelled</span>'
-        : '<span class="flag low">Waiting for proof in Airbnb chat</span>';
+        : '<span class="flag low">Guest says paid · check proof in Airbnb chat</span>';
     const actions = o.status !== 'pending' ? '' : `
       <div class="acts">
         <wa-button size="small" class="sw-primary" data-paid="${sw.esc(o.ref)}" ${state.busy === o.ref ? 'loading' : ''}><i slot="start" class="fa-solid fa-check"></i>Mark paid</wa-button>
