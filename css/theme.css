@@ -80,6 +80,8 @@ wa-input::part(input) { font: 16px var(--sans); color: var(--ink); }
 .sw-modal p { margin: 0; color: var(--mute); }
 .sw-modal-acts { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; width: 100%; margin-top: 8px; }
 .sw-modal-acts wa-button { flex: 1 1 140px; }
+.sw-modal.has-image { width: min(560px, calc(100vw - 24px)); }
+.sw-modal-img { display: block; width: auto; height: auto; max-width: 100%; max-height: 62svh; border-radius: 12px; }
 wa-button.sw-primary.danger::part(base) { background: var(--low); border-color: var(--low); }
 
 @media (max-width: 600px) {

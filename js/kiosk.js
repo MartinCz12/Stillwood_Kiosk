@@ -162,8 +162,8 @@
   // Pay screen: nothing is saved yet
   function renderPay() {
     const p = state.paying;
-    const qrs = (sw.config.paymentQrs || []).map(function (q) {
-      return `<figure class="qr"><img src="${sw.esc(q.src)}" alt="${sw.esc(q.label)}"><figcaption>${sw.esc(q.label)}</figcaption></figure>`;
+    const qrs = (sw.config.paymentQrs || []).map(function (q, n) {
+      return `<button type="button" class="qr" data-qr="${n}" aria-label="Show the ${sw.esc(q.label)} QR code bigger"><img src="${sw.esc(q.src)}" alt="${sw.esc(q.label)} payment QR code"><span>${sw.esc(q.label)}</span></button>`;
     }).join('');
 
     app.innerHTML = `
@@ -176,7 +176,7 @@
             <small>Put this code in the payment note.</small>
           </div>
           <ol class="how">
-            <li>Scan one of the payment QR codes below.</li>
+            <li>Scan one of the payment QR codes below (tap a code to make it bigger).</li>
             <li>Pay exactly <b>${sw.peso(p.total)}</b> and put <b>${sw.esc(p.ref)}</b> in the payment note.</li>
             <li>When your payment has gone through, tap <b>I've paid</b>.</li>
           </ol>
@@ -356,7 +356,7 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-cat], [data-add], [data-dec], [data-action], #toPay');
+    const el = e.target.closest('[data-cat], [data-add], [data-dec], [data-qr], [data-action], #toPay');
     if (!el || el.disabled) return;
 
     if (el.dataset.cat) {
@@ -374,6 +374,17 @@
       const id = Number(el.dataset.dec);
       state.cart[id] = Math.max(0, (state.cart[id] || 0) - 1);
       render();
+    } else if (el.dataset.qr) {
+      // Show one payment QR big, so it is easy to scan
+      const q = (sw.config.paymentQrs || [])[Number(el.dataset.qr)];
+      if (q) {
+        sw.alert({
+          title: 'Pay with ' + q.label,
+          text: state.paying ? 'Pay exactly ' + sw.peso(state.paying.total) + ' and put ' + state.paying.ref + ' in the payment note.' : '',
+          image: { src: q.src, alt: q.label + ' payment QR code' },
+          ok: 'Close'
+        });
+      }
     } else if (el.id === 'toPay') {
       goToPay();
     } else {

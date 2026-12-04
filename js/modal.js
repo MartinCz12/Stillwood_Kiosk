@@ -1,5 +1,6 @@
 // Stillwood Mini Pantry – one pop-up for every message and question (guest kiosk and owner screen).
-//   sw.alert({ title, text, tone })                        → Promise, resolves when closed
+//   sw.alert({ title, text, tone, image })                 → Promise, resolves when closed
+//     image (optional): { src, alt } — shown large instead of the icon (e.g. a payment QR code)
 //   sw.confirm({ title, text, ok, cancel, danger, tone })  → Promise<boolean>, true only on the OK button
 // tone: 'info' | 'success' | 'warning' | 'danger'. Pop-ups wait in line; the same message never stacks up.
 (function () {
@@ -20,11 +21,12 @@
   function show(opts) {
     const tone = ICONS[opts.tone] ? opts.tone : 'info';
     return new Promise(function (resolve) {
-      box.className = 'sw-modal ' + tone;
+      box.className = 'sw-modal ' + tone + (opts.image ? ' has-image' : '');
       box.innerHTML = `
         <div class="sw-modal-body">
-          <span class="sw-modal-ico"><i class="fa-solid ${ICONS[tone]}"></i></span>
+          ${opts.image ? '' : `<span class="sw-modal-ico"><i class="fa-solid ${ICONS[tone]}"></i></span>`}
           ${opts.title ? `<h2>${sw.esc(opts.title)}</h2>` : ''}
+          ${opts.image ? `<img class="sw-modal-img" src="${sw.esc(opts.image.src)}" alt="${sw.esc(opts.image.alt || '')}">` : ''}
           ${opts.text ? `<p>${sw.esc(opts.text)}</p>` : ''}
           <div class="sw-modal-acts">
             ${opts.cancel ? `<wa-button class="sw-ghost" data-answer="no">${sw.esc(opts.cancel)}</wa-button>` : ''}
