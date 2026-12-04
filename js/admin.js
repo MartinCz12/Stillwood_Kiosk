@@ -495,6 +495,12 @@
           <wa-button class="sw-primary" data-paid="${ref}" ${state.busy === o.ref ? 'loading' : ''}><i slot="start" class="fa-solid fa-check"></i>Mark paid</wa-button>
           <wa-button class="sw-ghost danger" data-cancel="${ref}"><i slot="start" class="fa-solid fa-xmark"></i>Cancel order</wa-button>
           <span class="mut">Cancelling puts ${plural(pieces, 'item')} back on the shelf.</span>
+        </div>` : ''}
+      ${o.status === 'paid' ? `
+        <div class="od-acts">
+          <wa-button class="sw-primary" data-receipt="copy" data-ref="${ref}"><i slot="start" class="fa-solid fa-copy"></i>Copy receipt</wa-button>
+          <wa-button class="sw-ghost" data-receipt="print" data-ref="${ref}"><i slot="start" class="fa-solid fa-print"></i>Print receipt</wa-button>
+          <span class="mut">Copy, then paste the picture into the Airbnb chat with ${guest}.</span>
         </div>` : ''}`;
   }
 
@@ -941,7 +947,7 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-view], [data-ifilter], [data-group], [data-step], [data-fill], [data-counts], [data-ofilter], [data-order], [data-shop], [data-cats], [data-edit], [data-paid], [data-cancel]');
+    const el = e.target.closest('[data-view], [data-ifilter], [data-group], [data-step], [data-fill], [data-counts], [data-ofilter], [data-order], [data-shop], [data-cats], [data-receipt], [data-edit], [data-paid], [data-cancel]');
     if (!el || el.disabled || state.busy) return;
     const d = el.dataset;
 
@@ -980,6 +986,10 @@
       copyShoppingList();
     } else if (d.cats) {
       openCategories();
+    } else if (d.receipt) {
+      const order = state.orders.find(function (o) { return o.ref === d.ref; });
+      if (order && d.receipt === 'copy') copyReceipt(order);
+      else if (order) printReceipt(order);
     } else if (d.edit) {
       openItemForm(d.edit === 'new' ? null : itemById(Number(d.edit)));
     } else if (d.paid) {
@@ -1015,6 +1025,142 @@
       state.error = 'Could not copy on this device. Take a screenshot of the list instead.';
     }
     render();
+  }
+
+  // ---------- Receipt for paid orders: copy as a picture or print ----------
+  // Drawn on a canvas so it can be pasted into the Airbnb chat as an image.
+  async function receiptCanvas(o) {
+    const lines = o.order_items || [];
+    const W = 600;
+    const pad = 40;
+    const rowH = 50;
+    const top = 262;                                  // first item row
+    const end = top + lines.length * rowH;            // after the last item row
+    const H = end + 140;
+    const scale = 2;                                  // sharp on phones
+    const SERIF = '"Cormorant Garamond", Georgia, serif';
+    const SANS = '"Jost", system-ui, sans-serif';
+    const INK = '#3b2517', MUTE = '#7a6151', LINE = '#eadcc9', BROWN = '#7a4f2e', OK = '#5b7a3e';
+
+    // Use the page fonts when they are ready; carry on quietly if not
+    await Promise.all([
+      document.fonts.load('600 34px "Cormorant Garamond"'),
+      document.fonts.load('700 30px "Cormorant Garamond"'),
+      document.fonts.load('400 16px "Jost"'),
+      document.fonts.load('600 16px "Jost"')
+    ]).catch(function () {});
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    const g = canvas.getContext('2d');
+    g.scale(scale, scale);
+    const text = function (s, x, y, font, color, align, maxWidth) {
+      g.font = font;
+      g.fillStyle = color;
+      g.textAlign = align || 'left';
+      if (maxWidth) g.fillText(s, x, y, maxWidth);
+      else g.fillText(s, x, y);
+    };
+    const rule = function (y) {
+      g.fillStyle = LINE;
+      g.fillRect(pad, y, W - pad * 2, 1);
+    };
+
+    g.fillStyle = '#fffdf9';
+    g.fillRect(0, 0, W, H);
+
+    // Brand
+    text('STILLWOOD', W / 2, 62, '600 34px ' + SERIF, INK, 'center');
+    text('STAY AT SEAWIND', W / 2, 86, '500 12px ' + SANS, BROWN, 'center');
+    text('Mini Pantry receipt', W / 2, 116, '400 16px ' + SANS, MUTE, 'center');
+    rule(140);
+
+    // Order
+    text(o.ref, pad, 186, '700 30px ' + SERIF, INK);
+    text('PAID', W - pad, 186, '600 16px ' + SANS, OK, 'right');
+    text(o.guest_name + ' · paid ' + when(o.paid_at || o.created_at), pad, 212, '400 15px ' + SANS, MUTE, 'left', W - pad * 2);
+    rule(232);
+
+    // Items
+    lines.forEach(function (l, n) {
+      const y = top + n * rowH;
+      text(l.qty + '× ' + l.item_name, pad, y, '400 17px ' + SANS, INK, 'left', W - pad * 2 - 110);
+      text(sw.peso(l.unit_price) + ' each', pad, y + 20, '400 13px ' + SANS, MUTE);
+      text(sw.peso(l.qty * Number(l.unit_price)), W - pad, y, '500 17px ' + SANS, INK, 'right');
+    });
+
+    // Total
+    rule(end - 6);
+    text('Total', pad, end + 34, '700 26px ' + SERIF, INK);
+    text(sw.peso(o.total), W - pad, end + 34, '700 26px ' + SERIF, INK, 'right');
+    text('Thank you for your order!', W / 2, end + 96, '400 15px ' + SANS, MUTE, 'center');
+    return canvas;
+  }
+
+  function receiptBlob(o) {
+    return receiptCanvas(o).then(function (canvas) {
+      return new Promise(function (resolve, reject) {
+        canvas.toBlob(function (blob) {
+          if (blob) resolve(blob);
+          else reject(new Error('No picture'));
+        }, 'image/png');
+      });
+    });
+  }
+
+  // Download a file (used when the device cannot copy pictures)
+  function saveFile(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  }
+
+  async function copyReceipt(o) {
+    const blob = receiptBlob(o);   // started right away, inside the tap, so phones allow the copy
+    try {
+      if (!window.ClipboardItem || !navigator.clipboard || !navigator.clipboard.write) throw new Error('No picture copy');
+      await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+      state.notice = 'Receipt for ' + o.ref + ' copied. Paste it into the Airbnb chat with ' + o.guest_name + '.';
+    } catch (e) {
+      try {
+        saveFile(await blob, 'Stillwood-receipt-' + o.ref + '.png');
+        state.notice = 'This device cannot copy pictures, so the receipt was saved as an image. Attach it in the Airbnb chat.';
+      } catch (e2) {
+        state.error = 'Could not make the receipt picture. Try Print receipt instead.';
+      }
+    }
+    render();
+  }
+
+  // Print only the receipt picture (the rest of the page is hidden while printing)
+  async function printReceipt(o) {
+    let blob;
+    try {
+      blob = await receiptBlob(o);
+    } catch (e) {
+      state.error = 'Could not make the receipt. Try again.';
+      render();
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const area = document.createElement('div');
+    area.className = 'print-area';
+    const img = new Image();
+    img.alt = 'Receipt ' + o.ref;
+    area.appendChild(img);
+    document.body.appendChild(area);
+    window.addEventListener('afterprint', function () {
+      area.remove();
+      URL.revokeObjectURL(url);
+    }, { once: true });
+    img.onload = function () { window.print(); };
+    img.src = url;
   }
 
   // Typing: searches update only their list so the box keeps focus; count boxes update in place

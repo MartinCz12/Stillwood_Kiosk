@@ -170,6 +170,15 @@ wa-button.sw-ghost.danger::part(base) { border-color: var(--low); color: var(--l
 .cat-acts { display: flex; align-items: center; gap: 2px; }
 .icon-btn:disabled { opacity: .35; cursor: default; background: none; color: var(--mute); }
 
+/* ---------- Receipt printing: only the receipt picture goes on paper ---------- */
+.print-area { display: none; }
+@media print {
+  body.admin { padding: 0; background: #fff; }
+  body.admin > *:not(.print-area) { display: none !important; }
+  .print-area { display: block !important; }
+  .print-area img { display: block; width: 100mm; max-width: 100%; margin: 0 auto; }
+}
+
 /* ---------- Tablet: stacked orders, two-line stock rows ---------- */
 @media (max-width: 900px) {
   .orders-cols { grid-template-columns: 1fr; }
