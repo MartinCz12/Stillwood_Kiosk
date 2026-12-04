@@ -6,10 +6,11 @@ window.STILLWOOD_CONFIG = {
   supabaseUrl: 'https://dlcjvriyclfvlnptjysl.supabase.co',
   supabaseAnonKey: 'sb_publishable_W0FiTPu6CFo17VfDd0urAA_X7leI0-R',
 
-  // Payment QR images shown after an order is placed (developer adds the files).
+  // Payment QR images shown on the pay screen.
   paymentQrs: [
-    { label: 'Payment QR 1', src: 'assets/qr/payment-qr-1.png' },
-    { label: 'Payment QR 2', src: 'assets/qr/payment-qr-2.png' }
+    { label: 'GCash', src: 'assets/qr/gcash.jpg' },
+    { label: 'BPI', src: 'assets/qr/bpi.jpg' },
+    { label: 'GoTyme', src: 'assets/qr/gotyme.jpg' }
   ],
 
   // The pay screen goes back to the pantry on its own after this many minutes.
