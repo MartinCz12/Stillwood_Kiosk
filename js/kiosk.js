@@ -1,8 +1,9 @@
 // Stillwood Mini Pantry – guest kiosk.
-// Guests pick items, see the total and the payment QR codes, pay, then tap
-// "I've paid". Only then is the order saved (and stock taken off). The guest
-// gets an order code to send with the payment screenshot in Airbnb chat, and
-// the owner marks the order paid after checking the proof.
+// Guests pick items, see the total, their order code and the payment QR codes,
+// pay (with the code in the payment note), then tap "I've paid". Only then is
+// the order saved (and stock taken off) under that same code. The guest sends
+// the payment screenshot with the code in Airbnb chat, and the owner marks the
+// order paid after checking the proof.
 (function () {
   const sw = window.sw;
   const app = document.getElementById('app');
@@ -18,8 +19,9 @@
     working: false,    // checking stock or saving the order
     error: '',         // message shown in the cart
     payError: '',      // message shown on the pay screen
-    paying: null,      // { name, total, lines: [{ id, name, price, qty }] } while on the pay screen (not saved yet)
-    placed: null       // { ref, total, shown, name } after "I've paid" saved the order
+    paying: null,      // { ref, name, total, lines: [{ id, name, price, qty }] } while on the pay screen (not saved yet)
+    placed: null,      // { ref, shownRef, total, shown, name } after "I've paid" saved the order
+    heldRef: ''        // order code held for this guest before paying; kept after "Back to my order"
   };
   let resetTimer = null;
 
@@ -168,9 +170,14 @@
       <div class="pay">
         <section class="panel">
           <h2>Scan to pay ${sw.peso(p.total)}</h2>
+          <div class="pay-code">
+            <span>Your order code</span>
+            <b class="ref">${sw.esc(p.ref)}</b>
+            <small>Put this code in the payment note.</small>
+          </div>
           <ol class="how">
             <li>Scan one of the payment QR codes below.</li>
-            <li>Pay exactly <b>${sw.peso(p.total)}</b>.</li>
+            <li>Pay exactly <b>${sw.peso(p.total)}</b> and put <b>${sw.esc(p.ref)}</b> in the payment note.</li>
             <li>When your payment has gone through, tap <b>I've paid</b>.</li>
           </ol>
           <div class="qrs">${qrs}</div>
@@ -201,7 +208,8 @@
           <h2>Thank you, ${sw.esc(p.name)}!</h2>
           <p>Your order code is</p>
           <p class="ref big">${sw.esc(p.ref)}</p>
-          <p>Please send your <b>payment screenshot</b> through <b>Airbnb chat</b> with this code. We'll confirm it shortly.</p>
+          <p>Please send this <b>payment screenshot</b> through <b>Airbnb chat</b> with this code. We'll confirm it shortly.</p>
+          ${p.shownRef && p.ref !== p.shownRef ? `<p class="note">Your code changed from ${sw.esc(p.shownRef)} because that one was already used. Please use ${sw.esc(p.ref)} in Airbnb chat.</p>` : ''}
           ${p.total !== p.shown ? `<p class="note">Prices changed while you were paying. The saved total is ${sw.peso(p.total)}; we'll sort out any difference in Airbnb chat.</p>` : ''}
           <wa-button class="sw-primary" data-action="finish"><i slot="start" class="fa-solid fa-check"></i>Done, back to pantry</wa-button>
         </section>
@@ -241,14 +249,28 @@
       render();
       return;
     }
-    state.working = false;
     if (JSON.stringify(cartLines()) !== before) {
+      state.working = false;
       state.error = 'Some items just ran out, so your order was updated. Please check it before paying.';
       render();
       return;
     }
 
+    // Hold an order code for this guest so it can go in the payment note (kept after "Back to my order")
+    if (!state.heldRef) {
+      const held = await sw.db.rpc('reserve_order_ref');
+      if (held.error || !held.data) {
+        state.working = false;
+        state.error = 'We could not reach the pantry. Please check the internet and try again.';
+        render();
+        return;
+      }
+      state.heldRef = held.data;
+    }
+    state.working = false;
+
     state.paying = {
+      ref: state.heldRef,
       name: state.guestName.trim(),
       total: cartTotal(),
       lines: cartLines().map(function (l) {
@@ -274,7 +296,8 @@
 
     const res = await sw.db.rpc('place_order', {
       p_guest_name: p.name,
-      p_items: p.lines.map(function (l) { return { item_id: l.id, qty: l.qty }; })
+      p_items: p.lines.map(function (l) { return { item_id: l.id, qty: l.qty }; }),
+      p_ref: p.ref
     });
     state.working = false;
 
@@ -288,10 +311,12 @@
 
     state.placed = {
       ref: res.data[0].order_ref,
+      shownRef: p.ref,
       total: Number(res.data[0].order_total),
       shown: p.total,
       name: p.name
     };
+    state.heldRef = '';
     state.cart = {};
     state.paying = null;
     state.stage = 'done';
@@ -317,6 +342,7 @@
     state.cart = {};
     state.paying = null;
     state.placed = null;
+    state.heldRef = '';
     state.stage = 'shop';
     state.guestName = '';
     state.error = '';

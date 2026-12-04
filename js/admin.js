@@ -488,7 +488,7 @@
           <b>Before you mark it paid</b>
           <ol>
             <li>Open the Airbnb chat with <b>${guest}</b> and find the payment screenshot.</li>
-            <li>Check it shows <b>${sw.peso(o.total)}</b> and, if they wrote it, the code <b>${ref}</b>.</li>
+            <li>Check it shows <b>${sw.peso(o.total)}</b> and the code <b>${ref}</b> in the payment note or the chat.</li>
           </ol>
         </div>
         <div class="od-acts">
