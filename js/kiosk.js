@@ -8,7 +8,12 @@
   const sw = window.sw;
   const app = document.getElementById('app');
 
+  // Which condo unit this kiosk is for: the secret key in the link (?u=…).
+  // No key = the unit the owner set as the plain link.
+  const kioskKey = (new URLSearchParams(window.location.search).get('u') || '').trim();
+
   const state = {
+    unit: null,        // { id, name } of this kiosk's unit
     categories: [],
     items: [],
     cart: {},          // item id -> qty
@@ -27,7 +32,7 @@
   let resetTimer = null;
 
   // Keep the guest's progress through a page refresh (same browser), for no longer than the auto-reset time
-  const SAVE_KEY = 'stillwood-kiosk';
+  const SAVE_KEY = 'stillwood-kiosk-' + (kioskKey || 'main');   // one saved order per unit link
 
   function saveState() {
     try {
@@ -76,10 +81,8 @@
   async function loadPantry() {
     const results = await Promise.all([
       sw.db.from('categories').select('id, name, icon, sort_order').order('sort_order'),
-      sw.db.from('items')
-        .select('id, category_id, name, unit_label, price, stock, icon, sort_order')
-        .eq('is_active', true)
-        .order('sort_order')
+      // This unit's items with this unit's stock (the secret key picks the unit)
+      sw.db.rpc('kiosk_items', { p_key: kioskKey || null })
     ]);
     if (results[0].error) throw results[0].error;
     if (results[1].error) throw results[1].error;
@@ -98,6 +101,10 @@
   function renderState(kind) {
     if (kind === 'loading') {
       app.innerHTML = '<div class="state"><wa-spinner></wa-spinner><p>Loading the pantry…</p></div>';
+    } else if (kind === 'badlink') {
+      app.innerHTML = '<div class="state"><wa-callout variant="warning" appearance="filled-outlined">' +
+        '<i slot="icon" class="fa-solid fa-link-slash"></i>This pantry link is not working. Please message us in Airbnb chat and we will send the right one.' +
+        '</wa-callout></div>';
     } else if (kind === 'setup') {
       app.innerHTML = '<div class="state"><wa-callout variant="warning" appearance="filled-outlined">' +
         '<i slot="icon" class="fa-solid fa-gear"></i>This kiosk is not set up yet. Add the Supabase project URL and anon key in js/config.js.' +
@@ -376,7 +383,8 @@
     const res = await sw.db.rpc('place_order', {
       p_guest_name: p.name,
       p_items: p.lines.map(function (l) { return { item_id: l.id, qty: l.qty }; }),
-      p_ref: p.ref
+      p_ref: p.ref,
+      p_location_key: kioskKey || null
     });
     state.working = false;
 
@@ -488,6 +496,13 @@
     restoreState();
     renderState('loading');
     try {
+      // Find this kiosk's unit first; a wrong or old link shows a message instead of the pantry
+      const unit = await sw.db.rpc('kiosk_location', { p_key: kioskKey || null });
+      if (unit.error) throw unit.error;
+      if (!unit.data || !unit.data.length) { renderState('badlink'); return; }
+      state.unit = { id: unit.data[0].location_id, name: unit.data[0].location_name };
+      const label = document.getElementById('unitName');
+      if (label) label.textContent = ' · ' + state.unit.name;
       await loadPantry();
       render();
       // Back on the pay or thank-you screen after a refresh: the auto-reset keeps running
