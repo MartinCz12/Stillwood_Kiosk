@@ -6,6 +6,15 @@
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .chip { display: flex; align-items: center; gap: 7px; min-height: 42px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: 500 14px var(--sans); cursor: pointer; }
 .chip.on { background: var(--brown); border-color: var(--brown); color: var(--brown-ink); }
+.chips.muted { opacity: .45; }
+
+/* ---------- Item search ---------- */
+.find { display: flex; align-items: center; gap: 10px; max-width: 520px; min-height: 48px; margin-bottom: 12px; padding: 0 6px 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); }
+.find:focus-within { border-color: var(--brown); }
+.find input { flex: 1; min-width: 0; height: 46px; border: 0; background: none; color: var(--ink); font: 16px var(--sans); outline: none; }
+.find input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.find-clear { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--sand); color: var(--brown); cursor: pointer; }
+.find-clear[hidden] { display: none; }
 
 .sec { margin-bottom: 18px; }
 .sec h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 7px 12px; border-radius: 10px; background: var(--sand); font: 600 13px var(--sans); letter-spacing: .06em; text-transform: uppercase; }

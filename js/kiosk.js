@@ -21,7 +21,8 @@
     payError: '',      // message shown on the pay screen
     paying: null,      // { ref, name, total, lines: [{ id, name, price, qty }] } while on the pay screen (not saved yet)
     placed: null,      // { ref, shownRef, total, shown, name } after "I've paid" saved the order
-    heldRef: ''        // order code held for this guest before paying; kept after "Back to my order"
+    heldRef: '',       // order code held for this guest before paying; kept after "Back to my order"
+    search: ''         // item search text on the shop screen (not kept through a refresh)
   };
   let resetTimer = null;
 
@@ -128,6 +129,33 @@
     </section>`;
   }
 
+  // Items on the shelf: a search looks through every category (item or category name);
+  // otherwise the chosen category button decides what shows
+  function renderShelf() {
+    const text = state.search.trim();
+    const q = text.toLowerCase();
+    if (!q) {
+      return state.categories
+        .filter(function (c) { return state.cat === 'all' || String(c.id) === state.cat; })
+        .map(renderSection)
+        .join('');
+    }
+    const found = [];
+    state.categories.forEach(function (c) {
+      const catHit = c.name.toLowerCase().includes(q);
+      state.items.forEach(function (i) {
+        if (i.category_id === c.id && (catHit || i.name.toLowerCase().includes(q))) found.push(i);
+      });
+    });
+    if (!found.length) {
+      return `<p class="empty"><i class="fa-solid fa-magnifying-glass"></i><br>No items match "${sw.esc(text)}".</p>`;
+    }
+    return `<section class="sec">
+      <h3><i class="fa-solid fa-magnifying-glass"></i>${found.length} match${found.length === 1 ? '' : 'es'} for "${sw.esc(text)}"</h3>
+      <div class="grid">${found.map(renderItem).join('')}</div>
+    </section>`;
+  }
+
   function renderLine(l) {
     const i = itemById(l[0]);
     const q = l[1];
@@ -150,18 +178,22 @@
     const lines = cartLines();
     const total = cartTotal();
     const count = cartCount();
-    const shown = state.categories.filter(function (c) { return state.cat === 'all' || String(c.id) === state.cat; });
 
     app.innerHTML = `
       <div class="kiosk">
         <div class="shelf">
-          <nav class="chips" aria-label="Categories">
+          <div class="find">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="search" id="itemSearch" placeholder="Search snacks, drinks, noodles…" autocomplete="off" enterkeyhint="search" aria-label="Search the pantry">
+            <button type="button" class="find-clear" data-action="clear-search" aria-label="Clear search" ${state.search ? '' : 'hidden'}><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <nav class="chips${state.search.trim() ? ' muted' : ''}" aria-label="Categories">
             <button class="chip ${state.cat === 'all' ? 'on' : ''}" data-cat="all"><i class="fa-solid fa-border-all"></i>All</button>
             ${state.categories.map(function (c) {
               return `<button class="chip ${state.cat === String(c.id) ? 'on' : ''}" data-cat="${c.id}"><i class="fa-solid ${sw.esc(c.icon)}"></i>${sw.esc(shortName(c.name))}</button>`;
             }).join('')}
           </nav>
-          ${shown.map(renderSection).join('')}
+          <div id="shelfList">${renderShelf()}</div>
         </div>
 
         <button class="scrim ${state.showCart ? 'open' : ''}" data-action="close-cart" aria-label="Close order"></button>
@@ -193,6 +225,15 @@
       state.guestName = input.value || '';
       document.getElementById('toPay').disabled = !canPay();
       saveState();
+    });
+
+    const search = document.getElementById('itemSearch');
+    search.value = state.search;
+    search.addEventListener('input', function () {
+      state.search = search.value || '';
+      document.getElementById('shelfList').innerHTML = renderShelf();
+      document.querySelector('.find-clear').hidden = !state.search;
+      document.querySelector('.chips').classList.toggle('muted', Boolean(state.search.trim()));
     });
   }
 
@@ -388,6 +429,7 @@
     state.working = false;
     state.showCart = false;
     state.cat = 'all';
+    state.search = '';
     render();
     window.scrollTo(0, 0);
     loadPantry().then(render).catch(function () { /* keep the list we have */ });
@@ -399,6 +441,7 @@
 
     if (el.dataset.cat) {
       state.cat = el.dataset.cat;
+      state.search = '';
       render();
     } else if (el.dataset.add) {
       const id = Number(el.dataset.add);
@@ -430,6 +473,7 @@
         case 'open-cart': state.showCart = true; render(); break;
         case 'close-cart': state.showCart = false; render(); break;
         case 'clear': state.cart = {}; state.error = ''; render(); break;
+        case 'clear-search': state.search = ''; render(); break;
         case 'paid': confirmPaid(); break;
         case 'back': if (!state.working) backToOrder(); break;
         case 'finish': finish(); break;
