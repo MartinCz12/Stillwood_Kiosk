@@ -32,9 +32,6 @@
   const cartCount = function () { return cartLines().reduce(function (s, l) { return s + l[1]; }, 0); };
   const cartTotal = function () { return cartLines().reduce(function (s, l) { return s + itemById(l[0]).price * l[1]; }, 0); };
   const shortName = function (name) { return name.split(' & ')[0]; };
-  const callout = function (text) {
-    return `<wa-callout variant="danger" appearance="filled-outlined" size="small"><i slot="icon" class="fa-solid fa-circle-exclamation"></i>${sw.esc(text)}</wa-callout>`;
-  };
 
   // ---------- Data ----------
   async function loadPantry() {
@@ -140,7 +137,6 @@
           </div>
           <div class="total"><span>Total</span><span>${sw.peso(total)}</span></div>
           <wa-input id="guestName" label="Last name on the booking" placeholder="e.g. Santos" maxlength="80" autocomplete="off"></wa-input>
-          ${state.error ? callout(state.error) : ''}
           <wa-button class="sw-primary" id="toPay" ${canPay() ? '' : 'disabled'} ${state.working ? 'loading' : ''}>
             <i slot="start" class="fa-solid fa-qrcode"></i>Pay ${sw.peso(total)}
           </wa-button>
@@ -178,7 +174,6 @@
             <li>When your payment has gone through, tap <b>I've paid</b>.</li>
           </ol>
           <div class="qrs">${qrs}</div>
-          ${state.payError ? callout(state.payError) : ''}
           <div class="pay-acts">
             <wa-button class="sw-primary" data-action="paid" ${state.working ? 'loading' : ''}><i slot="start" class="fa-solid fa-check"></i>I've paid</wa-button>
             <wa-button class="sw-ghost" data-action="back" ${state.working ? 'disabled' : ''}><i slot="start" class="fa-solid fa-arrow-left"></i>Back to my order</wa-button>
@@ -217,6 +212,12 @@
     if (state.stage === 'pay' && state.paying) renderPay();
     else if (state.stage === 'done' && state.placed) renderDone();
     else renderShop();
+
+    // Messages show in the pop-up once, then are cleared
+    if (state.payError) sw.alert({ tone: 'danger', title: 'Your order is not saved yet', text: state.payError });
+    else if (state.error) sw.alert({ tone: 'warning', title: 'Please check your order', text: state.error });
+    state.payError = '';
+    state.error = '';
   }
 
   // ---------- Actions ----------

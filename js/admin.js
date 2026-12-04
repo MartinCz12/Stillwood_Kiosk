@@ -87,10 +87,10 @@
         <h2>Owner sign in</h2>
         <wa-input id="email" type="email" label="Email" autocomplete="username" required></wa-input>
         <wa-input id="password" type="password" label="Password" autocomplete="current-password" password-toggle required></wa-input>
-        ${message ? callout('danger', message) : ''}
         <wa-button class="sw-primary" type="submit" id="loginBtn"><i slot="start" class="fa-solid fa-right-to-bracket"></i>Sign in</wa-button>
       </form>`;
     document.getElementById('loginForm').addEventListener('submit', signIn);
+    if (message) sw.alert({ tone: 'danger', title: 'Could not sign in', text: message });
   }
 
   async function signIn(e) {
@@ -203,12 +203,17 @@
 
   function render() {
     updateNav();
-    const top = (state.error ? callout('danger', state.error) : '') + (state.notice ? callout('success', state.notice) : '');
     const body = state.view === 'orders' ? renderOrdersView()
       : state.view === 'shopping' ? renderShoppingView()
         : renderStockView();
-    app.innerHTML = `<div class="owner">${top}${body}</div>`;
+    app.innerHTML = `<div class="owner">${body}</div>`;
     if (state.view === 'stock') updateSaveBar();
+
+    // Messages show in the pop-up once, then are cleared
+    if (state.error) sw.alert({ tone: 'danger', title: 'Something went wrong', text: state.error });
+    else if (state.notice) sw.alert({ tone: 'success', title: 'Done', text: state.notice });
+    state.error = '';
+    state.notice = '';
   }
 
   // ---------- Stock tab ----------
@@ -551,7 +556,6 @@
     dialog.innerHTML = `
       <div class="item-form">
         <h2>${item ? 'Edit item' : 'Add item'}</h2>
-        <div class="form-error" id="itemError" hidden></div>
         <wa-input id="fName" label="Name" maxlength="80" value="${sw.esc(it.name)}" required></wa-input>
         <div class="form-row">
           <wa-input id="fUnit" label="Size" placeholder="e.g. 1 pack" maxlength="40" value="${sw.esc(it.unit_label)}" required></wa-input>
@@ -588,14 +592,12 @@
     dialog.showModal();
   }
 
+  // Item form problems show in the pop-up (an empty message does nothing)
   function formError(message) {
-    const box = document.getElementById('itemError');
-    if (!box) return;
-    box.textContent = message;
-    box.hidden = !message;
+    if (message) sw.alert({ tone: 'danger', title: 'Not saved', text: message });
   }
 
-  function itemErrorMessage(error) {
+  function itemFailureMessage(error) {
     if (error.code === '23505') return 'An item with this name and size already exists.';
     if (error.code === '23503') return 'This item has sales or stock history, so it cannot be deleted. Untick "Show on the guest kiosk" to hide it instead.';
     if (error.code === '23514') return 'Check the price (0 or more) and target stock (1 or more).';
@@ -655,7 +657,7 @@
       res = await sw.db.from('items').insert(payload);
     }
     setDialogBusy(false);
-    if (res.error) { formError(itemErrorMessage(res.error)); return; }
+    if (res.error) { formError(itemFailureMessage(res.error)); return; }
 
     dialog.close();
     state.error = '';
@@ -666,11 +668,12 @@
   async function deleteItem() {
     if (!editing) return;
     const name = editing.name;
-    if (!window.confirm('Delete ' + name + ' for good? This cannot be undone.')) return;
+    const sure = await sw.confirm({ title: 'Delete ' + name + '?', text: 'This cannot be undone.', ok: 'Delete', danger: true });
+    if (!sure) return;
     setDialogBusy(true);
     const res = await sw.db.from('items').delete().eq('id', editing.id);
     setDialogBusy(false);
-    if (res.error) { formError(itemErrorMessage(res.error)); return; }
+    if (res.error) { formError(itemFailureMessage(res.error)); return; }
 
     dialog.close();
     state.error = '';
@@ -727,7 +730,6 @@
     catDialog.innerHTML = `
       <div class="item-form">
         <h2>Categories</h2>
-        <div class="form-error" id="catError" hidden></div>
         <p class="mut">Guests see categories in this order. A category with no items stays hidden on the kiosk.</p>
         <div class="cat-list">${state.categories.map(function (c, n) {
           const name = sw.esc(c.name);
@@ -762,7 +764,6 @@
     catDialog.innerHTML = `
       <div class="item-form">
         <h2>${isNew ? 'Add category' : 'Edit category'}</h2>
-        <div class="form-error" id="catError" hidden></div>
         <wa-input id="cName" label="Name" maxlength="80" value="${sw.esc(c.name)}" required></wa-input>
         <label class="field">Icon
           <span class="icon-pick">
@@ -782,11 +783,9 @@
       </div>`;
   }
 
+  // Category problems show in the pop-up (an empty message does nothing)
   function catError(message) {
-    const box = document.getElementById('catError');
-    if (!box) return;
-    box.textContent = message;
-    box.hidden = !message;
+    if (message) sw.alert({ tone: 'danger', title: 'Not saved', text: message });
   }
 
   function catErrorMessage(error) {
@@ -844,7 +843,8 @@
   async function deleteCategory() {
     const c = catEditing;
     if (!c || c === 'new' || itemsIn(c.id)) return;
-    if (!window.confirm('Delete the category ' + c.name + ' for good? This cannot be undone.')) return;
+    const sure = await sw.confirm({ title: 'Delete the category ' + c.name + '?', text: 'This cannot be undone.', ok: 'Delete', danger: true });
+    if (!sure) return;
     setCatBusy(true);
     const res = await sw.db.from('categories').delete().eq('id', c.id).select('id');
     setCatBusy(false);
@@ -985,8 +985,11 @@
     } else if (d.paid) {
       act(d.paid, function () { return sw.db.rpc('mark_order_paid', { p_ref: d.paid }); }, 'Order ' + d.paid + ' marked as paid.');
     } else if (d.cancel) {
-      if (!window.confirm('Cancel order ' + d.cancel + '? Its items go back into stock.')) return;
-      act(d.cancel, function () { return sw.db.rpc('cancel_order', { p_ref: d.cancel, p_note: null }); }, 'Order ' + d.cancel + ' cancelled and stock put back.');
+      const ref = d.cancel;
+      sw.confirm({ title: 'Cancel order ' + ref + '?', text: 'Its items go back into stock.', ok: 'Cancel order', cancel: 'Keep order', danger: true })
+        .then(function (sure) {
+          if (sure) act(ref, function () { return sw.db.rpc('cancel_order', { p_ref: ref, p_note: null }); }, 'Order ' + ref + ' cancelled and stock put back.');
+        });
     }
   });
 

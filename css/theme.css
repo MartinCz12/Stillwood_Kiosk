@@ -69,6 +69,19 @@ wa-input::part(input) { font: 16px var(--sans); color: var(--ink); }
 .state wa-spinner { font-size: 40px; }
 .state wa-callout { max-width: 460px; text-align: left; }
 
+/* ---------- Pop-up for messages and questions (both pages) ---------- */
+.sw-modal { width: min(420px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 20px 50px rgba(59, 37, 23, .25); }
+.sw-modal::backdrop { background: rgba(59, 37, 23, .35); }
+.sw-modal-body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 22px 20px; text-align: center; }
+.sw-modal-ico { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--sand); color: var(--brown); font-size: 24px; }
+.sw-modal.success .sw-modal-ico { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.sw-modal.warning .sw-modal-ico, .sw-modal.danger .sw-modal-ico { background: var(--low-bg); color: var(--low); }
+.sw-modal h2 { font-size: 26px; }
+.sw-modal p { margin: 0; color: var(--mute); }
+.sw-modal-acts { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; width: 100%; margin-top: 8px; }
+.sw-modal-acts wa-button { flex: 1 1 140px; }
+wa-button.sw-primary.danger::part(base) { background: var(--low); border-color: var(--low); }
+
 @media (max-width: 600px) {
   .sw-head { justify-content: center; }
   .sw-hello { display: none; }
