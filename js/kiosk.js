@@ -25,6 +25,42 @@
   };
   let resetTimer = null;
 
+  // Keep the guest's progress through a page refresh (same browser), for no longer than the auto-reset time
+  const SAVE_KEY = 'stillwood-kiosk';
+
+  function saveState() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        stage: state.stage,
+        cart: state.cart,
+        cat: state.cat,
+        guestName: state.guestName,
+        paying: state.paying,
+        placed: state.placed,
+        heldRef: state.heldRef
+      }));
+    } catch (e) { /* private browsing or storage full: carry on without saving */ }
+  }
+
+  function restoreState() {
+    try {
+      const keep = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      const maxAge = (sw.config.resetAfterMinutes || 10) * 60000;
+      if (!keep || !keep.savedAt || Date.now() - keep.savedAt > maxAge) {
+        localStorage.removeItem(SAVE_KEY);
+        return;
+      }
+      state.stage = keep.stage === 'pay' || keep.stage === 'done' ? keep.stage : 'shop';
+      state.cart = keep.cart || {};
+      state.cat = keep.cat || 'all';
+      state.guestName = keep.guestName || '';
+      state.paying = keep.paying || null;
+      state.placed = keep.placed || null;
+      state.heldRef = keep.heldRef || '';
+    } catch (e) { /* unreadable saved data: start fresh */ }
+  }
+
   const itemById = function (id) { return state.items.find(function (i) { return i.id === id; }); };
   const cartLines = function () {
     return Object.entries(state.cart)
@@ -156,6 +192,7 @@
     input.addEventListener('input', function () {
       state.guestName = input.value || '';
       document.getElementById('toPay').disabled = !canPay();
+      saveState();
     });
   }
 
@@ -226,6 +263,7 @@
     else if (state.error) sw.alert({ tone: 'warning', title: 'Please check your order', text: state.error });
     state.payError = '';
     state.error = '';
+    saveState();
   }
 
   // ---------- Actions ----------
@@ -403,10 +441,13 @@
   // ---------- Start ----------
   async function start() {
     if (!sw.ready) { renderState('setup'); return; }
+    restoreState();
     renderState('loading');
     try {
       await loadPantry();
       render();
+      // Back on the pay or thank-you screen after a refresh: the auto-reset keeps running
+      if (state.stage !== 'shop') startResetTimer();
     } catch (e) {
       renderState('error');
     }
