@@ -1,7 +1,8 @@
 // Stillwood Mini Pantry – owner screen.
 // Hidden page, Supabase email + password login, owner account only (is_admin()).
 // Three sections from the header tabs:
-//   Stock         – count the shelf with − / + (saved together), fill to target, add / edit items
+//   Stock         – count the shelf with − / + (saved together), fill to target, add / edit items,
+//                   and manage categories (add, rename, icon, order, delete) from the Categories button
 //   Orders        – check each "I've paid" order against the Airbnb chat screenshot, then Mark paid or Cancel
 //   Shopping list – what to buy to fill the shelf, copyable as text
 (function () {
@@ -123,13 +124,14 @@
     refreshTimer = setInterval(function () {
       const typing = document.activeElement && document.activeElement.matches('input');
       const unsaved = Object.keys(state.counts).length > 0;
-      if (!state.busy && !typing && !unsaved && !dialog.open) refresh();
+      if (!state.busy && !typing && !unsaved && !dialog.open && !catDialog.open) refresh();
     }, 60000);
   }
 
   signOutBtn.addEventListener('click', async function () {
     clearInterval(refreshTimer);
     if (dialog.open) dialog.close();
+    if (catDialog.open) catDialog.close();
     state.counts = {};
     await sw.db.auth.signOut();
     renderLogin('');
@@ -251,6 +253,7 @@
           return `<button class="chip ${state.itemFilter === f ? 'on' : ''}" data-ifilter="${f}">${ITEM_FILTERS[f]} <span>${chipCounts[f]}</span></button>`;
         }).join('')}</div>
         <span class="spacer"></span>
+        <wa-button class="sw-ghost" data-cats="open"><i slot="start" class="fa-solid fa-layer-group"></i>Categories</wa-button>
         <wa-button class="sw-primary" data-edit="new"><i slot="start" class="fa-solid fa-plus"></i>Add item</wa-button>
       </div>
       <div class="stock-list" id="stockList">${renderStockList()}</div>
@@ -699,6 +702,225 @@
     editing = null;
   });
 
+  // ---------- Categories: add / rename / icon / order / delete ----------
+  // One dialog with two screens: the list (catEditing = null) and the form ('new' or a category).
+  const catDialog = document.createElement('dialog');
+  catDialog.className = 'item-dialog';
+  document.body.appendChild(catDialog);
+  let catEditing = null;   // null = list, 'new' = adding, or the category being edited
+  let catBusy = false;
+
+  // Items (shown or hidden) that use this category
+  const itemsIn = function (id) {
+    return state.items.filter(function (i) { return i.category_id === id; }).length;
+  };
+
+  function openCategories() {
+    catEditing = null;
+    renderCatDialog();
+    catDialog.showModal();
+  }
+
+  function renderCatDialog() {
+    if (catEditing) { renderCatForm(); return; }
+    const last = state.categories.length - 1;
+    catDialog.innerHTML = `
+      <div class="item-form">
+        <h2>Categories</h2>
+        <div class="form-error" id="catError" hidden></div>
+        <p class="mut">Guests see categories in this order. A category with no items stays hidden on the kiosk.</p>
+        <div class="cat-list">${state.categories.map(function (c, n) {
+          const name = sw.esc(c.name);
+          return `<div class="cat-row">
+            <span class="cat-ico"><i class="fa-solid ${sw.esc(c.icon || 'fa-box')}"></i></span>
+            <span class="cat-name"><b>${name}</b><span class="mut">${plural(itemsIn(c.id), 'item')}</span></span>
+            <span class="cat-acts">
+              <button class="icon-btn" data-cmove="-1" data-cid="${c.id}" aria-label="Move ${name} up" ${n === 0 ? 'disabled' : ''}><i class="fa-solid fa-arrow-up"></i></button>
+              <button class="icon-btn" data-cmove="1" data-cid="${c.id}" aria-label="Move ${name} down" ${n === last ? 'disabled' : ''}><i class="fa-solid fa-arrow-down"></i></button>
+              <button class="icon-btn" data-cedit="${c.id}" aria-label="Edit ${name}"><i class="fa-solid fa-pen"></i></button>
+            </span>
+          </div>`;
+        }).join('') || '<p class="empty">No categories yet.</p>'}</div>
+        <div class="form-acts">
+          <wa-button class="sw-ghost" id="cAdd"><i slot="start" class="fa-solid fa-plus"></i>Add category</wa-button>
+          <span class="spacer"></span>
+          <wa-button class="sw-primary" id="cClose"><i slot="start" class="fa-solid fa-check"></i>Done</wa-button>
+        </div>
+      </div>`;
+  }
+
+  function renderCatForm() {
+    const isNew = catEditing === 'new';
+    const c = isNew ? { name: '', icon: 'fa-box' } : catEditing;
+    const count = isNew ? 0 : itemsIn(c.id);
+    const iconNow = c.icon || 'fa-box';
+    const iconList = ICONS.some(function (x) { return x[0] === iconNow; }) ? ICONS : ICONS.concat([[iconNow, iconNow]]);
+    const note = isNew ? 'New categories go to the end of the list.'
+      : count ? plural(count, 'item') + ' use this category (shown or hidden). Move them to another category or delete them before you can delete it.'
+        : 'No items use this category, so it can be deleted.';
+
+    catDialog.innerHTML = `
+      <div class="item-form">
+        <h2>${isNew ? 'Add category' : 'Edit category'}</h2>
+        <div class="form-error" id="catError" hidden></div>
+        <wa-input id="cName" label="Name" maxlength="80" value="${sw.esc(c.name)}" required></wa-input>
+        <label class="field">Icon
+          <span class="icon-pick">
+            <i id="cIconPreview" class="fa-solid ${sw.esc(iconNow)}"></i>
+            <select id="cIcon">${iconList.map(function (x) {
+              return `<option value="${sw.esc(x[0])}" ${x[0] === iconNow ? 'selected' : ''}>${sw.esc(x[1])}</option>`;
+            }).join('')}</select>
+          </span>
+        </label>
+        <p class="mut">${sw.esc(note)}</p>
+        <div class="form-acts">
+          ${!isNew && !count ? '<wa-button size="small" class="sw-ghost danger" id="cDelete"><i slot="start" class="fa-solid fa-trash"></i>Delete</wa-button>' : ''}
+          <span class="spacer"></span>
+          <wa-button class="sw-ghost" id="cBack">Back</wa-button>
+          <wa-button class="sw-primary" id="cSave"><i slot="start" class="fa-solid fa-check"></i>Save</wa-button>
+        </div>
+      </div>`;
+  }
+
+  function catError(message) {
+    const box = document.getElementById('catError');
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  function catErrorMessage(error) {
+    if (error.code === '23505') return 'A category with this name already exists.';
+    if (error.code === '23503') return 'This category is still used by items or past orders, so it cannot be deleted.';
+    if (error.code === '23514') return 'Check the name and try again.';
+    if (error.code === '42501') return 'The database refused this change (permission). Tell the developer.';
+    return 'That did not go through. Check the internet and try again.';
+  }
+
+  // An update or delete blocked by the database rules returns no error and no rows
+  function catFailed(res) {
+    if (res.error) return catErrorMessage(res.error);
+    if (!res.data || !res.data.length) return catErrorMessage({ code: '42501' });
+    return '';
+  }
+
+  function setCatBusy(on) {
+    catBusy = on;
+    ['cSave', 'cDelete', 'cBack', 'cAdd', 'cClose'].forEach(function (id) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = on;
+    });
+    const save = document.getElementById('cSave');
+    if (save) save.loading = on;
+  }
+
+  async function saveCategory() {
+    const name = String(document.getElementById('cName').value || '').trim();
+    const icon = document.getElementById('cIcon').value;
+    catError('');
+    if (!name) { catError('Enter a name.'); return; }
+
+    const isNew = catEditing === 'new';
+    setCatBusy(true);
+    let res;
+    if (isNew) {
+      // New categories go to the end of the list
+      const last = state.categories.reduce(function (m, c) { return Math.max(m, c.sort_order); }, 0);
+      res = await sw.db.from('categories').insert({ name: name, icon: icon, sort_order: last + 1 }).select('id');
+    } else {
+      res = await sw.db.from('categories').update({ name: name, icon: icon }).eq('id', catEditing.id).select('id');
+    }
+    setCatBusy(false);
+    const why = catFailed(res);
+    if (why) { catError(why); return; }
+
+    catEditing = null;
+    state.error = '';
+    state.notice = (isNew ? 'Added the category ' : 'Saved changes to the category ') + name + '.';
+    await refresh();
+    renderCatDialog();
+  }
+
+  async function deleteCategory() {
+    const c = catEditing;
+    if (!c || c === 'new' || itemsIn(c.id)) return;
+    if (!window.confirm('Delete the category ' + c.name + ' for good? This cannot be undone.')) return;
+    setCatBusy(true);
+    const res = await sw.db.from('categories').delete().eq('id', c.id).select('id');
+    setCatBusy(false);
+    const why = catFailed(res);
+    if (why) { catError(why); return; }
+
+    catEditing = null;
+    state.error = '';
+    state.notice = 'Category ' + c.name + ' deleted.';
+    await refresh();
+    renderCatDialog();
+  }
+
+  // Move one place up (-1) or down (+1), then number the whole list 1, 2, 3… so it stays tidy
+  async function moveCategory(id, dir) {
+    const order = state.categories.slice();
+    const n = order.findIndex(function (c) { return c.id === id; });
+    if (n < 0 || !order[n + dir]) return;
+    const moving = order[n];
+    order[n] = order[n + dir];
+    order[n + dir] = moving;
+
+    catError('');
+    catBusy = true;
+    let failed = '';
+    for (let k = 0; k < order.length; k++) {
+      if (order[k].sort_order === k + 1) continue;
+      const res = await sw.db.from('categories').update({ sort_order: k + 1 }).eq('id', order[k].id).select('id');
+      failed = catFailed(res);
+      if (failed) break;
+    }
+    catBusy = false;
+    await refresh();
+    renderCatDialog();
+    if (failed) catError('Could not save the new order. ' + failed);
+  }
+
+  catDialog.addEventListener('click', function (e) {
+    if (catBusy) return;
+    const el = e.target.closest('#cAdd, #cClose, #cSave, #cBack, #cDelete, [data-cedit], [data-cmove]');
+    if (!el || el.disabled) return;
+    if (el.id === 'cAdd') {
+      catEditing = 'new';
+      renderCatDialog();
+    } else if (el.id === 'cClose') {
+      catDialog.close();
+    } else if (el.id === 'cSave') {
+      saveCategory();
+    } else if (el.id === 'cBack') {
+      catEditing = null;
+      renderCatDialog();
+    } else if (el.id === 'cDelete') {
+      deleteCategory();
+    } else if (el.dataset.cedit) {
+      catEditing = state.categories.find(function (c) { return c.id === Number(el.dataset.cedit); }) || null;
+      renderCatDialog();
+    } else if (el.dataset.cmove) {
+      moveCategory(Number(el.dataset.cid), Number(el.dataset.cmove));
+    }
+  });
+
+  catDialog.addEventListener('change', function (e) {
+    if (e.target.id === 'cIcon') {
+      document.getElementById('cIconPreview').className = 'fa-solid ' + e.target.value;
+    }
+  });
+
+  // Esc closes the dialog, except while it is saving
+  catDialog.addEventListener('cancel', function (e) {
+    if (catBusy) e.preventDefault();
+  });
+
+  catDialog.addEventListener('close', function () {
+    catEditing = null;
+  });
+
   // ---------- Actions ----------
   async function act(key, call, doneMessage) {
     state.busy = key;
@@ -719,7 +941,7 @@
   }
 
   app.addEventListener('click', function (e) {
-    const el = e.target.closest('[data-view], [data-ifilter], [data-group], [data-step], [data-fill], [data-counts], [data-ofilter], [data-order], [data-shop], [data-edit], [data-paid], [data-cancel]');
+    const el = e.target.closest('[data-view], [data-ifilter], [data-group], [data-step], [data-fill], [data-counts], [data-ofilter], [data-order], [data-shop], [data-cats], [data-edit], [data-paid], [data-cancel]');
     if (!el || el.disabled || state.busy) return;
     const d = el.dataset;
 
@@ -756,6 +978,8 @@
       }
     } else if (d.shop) {
       copyShoppingList();
+    } else if (d.cats) {
+      openCategories();
     } else if (d.edit) {
       openItemForm(d.edit === 'new' ? null : itemById(Number(d.edit)));
     } else if (d.paid) {

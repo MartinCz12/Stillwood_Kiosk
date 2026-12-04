@@ -161,6 +161,15 @@ wa-button.sw-ghost.danger::part(base) { border-color: var(--low); color: var(--l
 .form-error { padding: 8px 12px; border-radius: 8px; background: var(--low-bg); color: var(--low); font-size: 14px; }
 .form-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
+/* ---------- Categories dialog ---------- */
+.cat-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.cat-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0e6d8; }
+.cat-ico { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--sand); color: var(--brown); font-size: 17px; }
+.cat-name { display: flex; flex-direction: column; min-width: 0; }
+.cat-name b { font-weight: 500; }
+.cat-acts { display: flex; align-items: center; gap: 2px; }
+.icon-btn:disabled { opacity: .35; cursor: default; background: none; color: var(--mute); }
+
 /* ---------- Tablet: stacked orders, two-line stock rows ---------- */
 @media (max-width: 900px) {
   .orders-cols { grid-template-columns: 1fr; }
