@@ -170,6 +170,11 @@ wa-button.sw-ghost.danger::part(base) { border-color: var(--low); color: var(--l
 .cat-acts { display: flex; align-items: center; gap: 2px; }
 .icon-btn:disabled { opacity: .35; cursor: default; background: none; color: var(--mute); }
 
+/* ---------- Units: header picker and Units dialog ---------- */
+.unit-pick { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--brown); }
+.unit-pick select { max-width: 200px; border: 0; background: none; color: var(--ink); font: 500 14px var(--sans); outline: none; cursor: pointer; }
+.unit-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid #f0e6d8; }
+
 /* ---------- Receipt printing: only the receipt picture goes on paper ---------- */
 .print-area { display: none; }
 @media print {
@@ -208,6 +213,7 @@ wa-button.sw-ghost.danger::part(base) { border-color: var(--low); color: var(--l
   .nav-tab.on { background: none; color: var(--brown); }
   .nav-count { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
   .sign-out-label { display: none; }
+  .unit-pick select { max-width: 130px; }
   .owner { gap: 14px; padding: 16px 16px 24px; }
   .owner:has(.save-bar:not([hidden])) { padding-bottom: 96px; }
   .view-head h1 { font-size: 34px; }

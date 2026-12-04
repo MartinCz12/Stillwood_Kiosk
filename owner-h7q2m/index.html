@@ -33,6 +33,11 @@
       <button type="button" class="nav-tab" data-view="shopping"><i class="fa-solid fa-cart-shopping"></i><span>Shopping list</span><b class="nav-count" id="navShop" hidden></b></button>
     </nav>
     <div class="admin-tools">
+      <label class="unit-pick" id="unitWrap" hidden>
+        <i class="fa-solid fa-building"></i>
+        <select id="unitPick" aria-label="Unit"></select>
+      </label>
+      <button type="button" class="icon-btn" id="unitsBtn" title="Units and kiosk links" aria-label="Units and kiosk links" hidden><i class="fa-solid fa-gear"></i></button>
       <wa-button size="small" class="sw-ghost" id="signOut" hidden><i slot="start" class="fa-solid fa-right-from-bracket"></i><span class="sign-out-label">Sign out</span></wa-button>
     </div>
   </header>

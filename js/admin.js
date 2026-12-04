@@ -10,6 +10,10 @@
   const app = document.getElementById('app');
   const nav = document.getElementById('adminNav');
   const signOutBtn = document.getElementById('signOut');
+  const unitWrap = document.getElementById('unitWrap');
+  const unitPick = document.getElementById('unitPick');
+  const unitsBtn = document.getElementById('unitsBtn');
+  const UNIT_KEY = 'stillwood-admin-unit';   // the unit picked last time on this device
 
   // Add / edit item form (one dialog, filled in each time it opens)
   const dialog = document.createElement('dialog');
@@ -38,7 +42,11 @@
 
   const state = {
     view: 'stock',       // 'stock' | 'orders' | 'shopping'
-    items: [],
+    loc: null,           // id of the unit picked in the header (Stock and Shopping list show this unit)
+    locations: [],       // all units (condos), with their secret kiosk key
+    allItems: [],        // every item, shared and unit-only
+    links: [],           // stock, target and shown/hidden for each unit + item
+    items: [],           // the picked unit's items, with that unit's stock, par_level and is_active
     orders: [],
     categories: [],
     itemFilter: 'all',   // 'all' | 'low' | 'soldout' | 'hidden'
@@ -77,11 +85,46 @@
     const item = itemById(id);
     return has(state.counts, id) ? state.counts[id] : (item ? item.stock : 0);
   };
+  const unitById = function (id) { return state.locations.find(function (l) { return l.id === id; }); };
+  const unitName = function (id) { const l = unitById(id); return l ? l.name : 'Unknown unit'; };
+  const kioskLink = function (l) { return window.location.origin + '/?u=' + encodeURIComponent(l.kiosk_key); };
+
+  // The picked unit's items: shared ones plus its own, with this unit's stock, target and shown/hidden
+  function buildItems() {
+    if (!unitById(state.loc)) {
+      let saved = 0;
+      try { saved = Number(localStorage.getItem(UNIT_KEY)); } catch (e) { /* no storage: use the plain-link unit */ }
+      const pick = unitById(saved) || state.locations.find(function (l) { return l.is_default; }) || state.locations[0];
+      state.loc = pick ? pick.id : null;
+    }
+    const mine = {};
+    state.links.forEach(function (li) { if (li.location_id === state.loc) mine[li.item_id] = li; });
+    state.items = state.allItems
+      .filter(function (i) { return (i.location_id === null || i.location_id === state.loc) && mine[i.id]; })
+      .map(function (i) {
+        const li = mine[i.id];
+        return Object.assign({}, i, { stock: li.stock, par_level: li.par_level, is_active: li.is_active });
+      });
+    unitPick.innerHTML = state.locations.map(function (l) {
+      return `<option value="${l.id}" ${l.id === state.loc ? 'selected' : ''}>${sw.esc(l.name)}${l.is_active ? '' : ' (off)'}</option>`;
+    }).join('');
+  }
+
+  function setUnit(id) {
+    state.loc = id;
+    state.counts = {};
+    state.closed = {};
+    try { localStorage.setItem(UNIT_KEY, String(id)); } catch (e) { /* not remembered on this device */ }
+    buildItems();
+    render();
+  }
 
   // ---------- Sign in ----------
   function renderLogin(message) {
     signOutBtn.hidden = true;
     nav.hidden = true;
+    unitWrap.hidden = true;
+    unitsBtn.hidden = true;
     app.innerHTML = `
       <form class="login panel" id="loginForm">
         <h2>Owner sign in</h2>
@@ -116,6 +159,8 @@
     }
     signOutBtn.hidden = false;
     nav.hidden = false;
+    unitWrap.hidden = false;
+    unitsBtn.hidden = false;
     app.innerHTML = '<div class="state"><wa-spinner></wa-spinner><p>Loading…</p></div>';
     await refresh();
 
@@ -124,7 +169,7 @@
     refreshTimer = setInterval(function () {
       const typing = document.activeElement && document.activeElement.matches('input');
       const unsaved = Object.keys(state.counts).length > 0;
-      if (!state.busy && !typing && !unsaved && !dialog.open && !catDialog.open) refresh();
+      if (!state.busy && !typing && !unsaved && !dialog.open && !catDialog.open && !unitDialog.open) refresh();
     }, 60000);
   }
 
@@ -132,6 +177,7 @@
     clearInterval(refreshTimer);
     if (dialog.open) dialog.close();
     if (catDialog.open) catDialog.close();
+    if (unitDialog.open) unitDialog.close();
     state.counts = {};
     await sw.db.auth.signOut();
     renderLogin('');
@@ -141,26 +187,35 @@
   async function refresh() {
     const r = await Promise.all([
       sw.db.from('items')
-        .select('id, category_id, name, unit_label, price, stock, par_level, icon, price_verified, is_active, sort_order, categories(name, sort_order)')
+        .select('id, category_id, location_id, name, unit_label, price, icon, price_verified, sort_order, categories(name, sort_order)')
         .order('category_id')
         .order('sort_order'),
       sw.db.from('orders')
-        .select('id, ref, guest_name, total, status, created_at, paid_at, cancelled_at, order_items(item_name, qty, unit_price)')
+        .select('id, ref, location_id, guest_name, total, status, created_at, paid_at, cancelled_at, order_items(item_name, qty, unit_price)')
         .order('created_at', { ascending: false })
         .limit(300),
       sw.db.from('categories')
         .select('id, name, icon, sort_order')
+        .order('sort_order'),
+      sw.db.from('locations')
+        .select('id, name, kiosk_key, is_default, is_active, sort_order')
         .order('sort_order')
+        .order('id'),
+      sw.db.from('location_items')
+        .select('location_id, item_id, stock, par_level, is_active')
     ]);
-    if (r[0].error || r[1].error || r[2].error) {
+    if (r.some(function (x) { return x.error; })) {
       state.error = 'Could not load the latest data. Check the internet and try again.';
       render();
       return;
     }
     state.error = '';
-    state.items = r[0].data.map(function (i) { return Object.assign({}, i, { price: Number(i.price) }); });
+    state.allItems = r[0].data.map(function (i) { return Object.assign({}, i, { price: Number(i.price) }); });
     state.orders = r[1].data.map(function (o) { return Object.assign({}, o, { total: Number(o.total) }); });
     state.categories = r[2].data;
+    state.locations = r[3].data;
+    state.links = r[4].data;
+    buildItems();
 
     // Forget unsaved counts for items that are gone or already at that number
     Object.keys(state.counts).forEach(function (key) {
@@ -219,8 +274,10 @@
   // ---------- Stock tab ----------
   function renderStockView() {
     const weekAgo = Date.now() - 7 * 86400000;
-    const paidWeek = state.orders.filter(function (o) { return o.status === 'paid' && o.paid_at && new Date(o.paid_at).getTime() >= weekAgo; });
-    const pending = state.orders.filter(function (o) { return o.status === 'pending'; });
+    const here = state.orders.filter(function (o) { return o.location_id === state.loc; });
+    const paidWeek = here.filter(function (o) { return o.status === 'paid' && o.paid_at && new Date(o.paid_at).getTime() >= weekAgo; });
+    const pending = here.filter(function (o) { return o.status === 'pending'; });
+    const allPending = state.orders.filter(function (o) { return o.status === 'pending'; });
     const active = state.items.filter(function (i) { return i.is_active; });
     const low = active.filter(isLow);
     const shelf = active.reduce(function (s, i) { return s + i.stock * i.price; }, 0);
@@ -232,15 +289,15 @@
     };
 
     return `
-      ${pending.length ? `<button class="attention" data-view="orders">
+      ${allPending.length ? `<button class="attention" data-view="orders">
         <i class="fa-solid fa-circle-exclamation"></i>
-        <span><b>${plural(pending.length, 'order')} to check</b> · guests say they paid ${sw.peso(sumTotals(pending))}. Match the screenshots in Airbnb chat.</span>
+        <span><b>${plural(allPending.length, 'order')} to check</b> · guests say they paid ${sw.peso(sumTotals(allPending))}. Match the screenshots in Airbnb chat.</span>
         <span class="attention-go">Review orders <i class="fa-solid fa-arrow-right"></i></span>
       </button>` : ''}
       <div class="view-head">
         <div>
           <h1>Stock</h1>
-          <p class="mut">Count the shelf, refill, and edit what guests can buy.</p>
+          <p class="mut">${sw.esc(unitName(state.loc))} · count the shelf, refill, and edit what guests can buy.</p>
         </div>
         <dl class="stats">
           <div><dt>Paid · last 7 days</dt><dd>${sw.peso(sumTotals(paidWeek))}</dd></div>
@@ -374,7 +431,7 @@
     const failed = [];
     for (const id of ids) {
       const item = itemById(id);
-      const res = await sw.db.rpc('set_stock', { p_item_id: id, p_new_stock: state.counts[id], p_note: 'Stock count' });
+      const res = await sw.db.rpc('set_stock', { p_item_id: id, p_new_stock: state.counts[id], p_note: 'Stock count', p_location_id: state.loc });
       if (res.error) failed.push(item ? item.name : 'item ' + id);
       else delete state.counts[id];
     }
@@ -456,7 +513,7 @@
     return `<button class="orow ${o.status}${on ? ' on' : ''}" data-order="${sw.esc(o.ref)}" ${on ? 'aria-current="true"' : ''}>
       <b class="orow-ref">${sw.esc(o.ref)}</b>
       <b class="orow-total">${sw.peso(o.total)}</b>
-      <span class="mut">${sw.esc(o.guest_name)} · ${sub}</span>
+      <span class="mut">${sw.esc(o.guest_name)} · ${sw.esc(unitName(o.location_id))} · ${sub}</span>
       ${statusFlag(o)}
     </button>`;
   }
@@ -476,7 +533,7 @@
         <div>
           ${statusFlag(o)}
           <h2 class="od-ref">${ref}</h2>
-          <p class="mut">${guest} · ${sub}</p>
+          <p class="mut">${guest} · ${sw.esc(unitName(o.location_id))} · ${sub}</p>
         </div>
         <div class="od-total"><span class="mut">${o.status === 'pending' ? 'To receive' : 'Total'}</span><b>${sw.peso(o.total)}</b></div>
       </div>
@@ -533,7 +590,7 @@
       <div class="view-head">
         <div>
           <h1>Shopping list</h1>
-          <p class="mut">Everything below its target stock, and how many to buy to fill the shelf.</p>
+          <p class="mut">${sw.esc(unitName(state.loc))} · everything below its target stock, and how many to buy to fill the shelf.</p>
         </div>
         ${list.length ? '<wa-button class="sw-primary" data-shop="copy"><i slot="start" class="fa-solid fa-copy"></i>Copy list</wa-button>' : ''}
       </div>
@@ -554,7 +611,7 @@
     editing = item || null;
     const it = item || {
       name: '', unit_label: '1 pack', price: '', category_id: state.categories[0].id,
-      par_level: 10, icon: '', price_verified: true, is_active: true
+      location_id: null, par_level: 10, icon: '', price_verified: true, is_active: true
     };
     const iconNow = it.icon || categoryIcon(it.category_id);
     const iconList = ICONS.some(function (x) { return x[0] === iconNow; }) ? ICONS : ICONS.concat([[iconNow, iconNow]]);
@@ -575,6 +632,14 @@
           </label>
           <wa-input id="fPar" type="number" label="Target stock (full shelf)" min="1" step="1" inputmode="numeric" value="${sw.esc(it.par_level)}" required></wa-input>
         </div>
+        <label class="field">Sold in
+          <select id="fSoldIn">
+            <option value="" ${it.location_id === null ? 'selected' : ''}>All units (shared)</option>
+            ${state.locations.map(function (l) {
+              return `<option value="${l.id}" ${l.id === it.location_id ? 'selected' : ''}>Only ${sw.esc(l.name)}</option>`;
+            }).join('')}
+          </select>
+        </label>
         <label class="field">Icon
           <span class="icon-pick">
             <i id="fIconPreview" class="fa-solid ${sw.esc(iconNow)}"></i>
@@ -584,10 +649,11 @@
           </span>
         </label>
         <label class="check"><input type="checkbox" id="fVerified" ${it.price_verified ? 'checked' : ''}>Price is confirmed</label>
-        <label class="check"><input type="checkbox" id="fActive" ${it.is_active ? 'checked' : ''}>Show on the guest kiosk</label>
-        <p class="mut">${item
-          ? 'Stock is not changed here. Use the − / + buttons or Fill in the stock list, then Save. Current stock: ' + item.stock + '.'
-          : 'New items start with 0 in stock. Count them in the stock list after adding, then Save.'}</p>
+        <label class="check"><input type="checkbox" id="fActive" ${it.is_active ? 'checked' : ''}>Show on the kiosk in ${sw.esc(unitName(state.loc))}</label>
+        <p class="mut">${sw.esc(item
+          ? 'Stock is not changed here. Use the − / + buttons or Fill in the stock list, then Save. Current stock in ' + unitName(state.loc) + ': ' + item.stock + '.'
+          : 'New items start with 0 in stock in every unit that sells them. Count them in the stock list after adding, then Save.')}
+          ${sw.esc('Target stock and the kiosk tick are for ' + unitName(state.loc) + ' (or for the one unit chosen in "Sold in").')}</p>
         <div class="form-acts">
           ${item ? '<wa-button size="small" class="sw-ghost danger" id="fDelete"><i slot="start" class="fa-solid fa-trash"></i>Delete</wa-button>' : ''}
           <span class="spacer"></span>
@@ -605,7 +671,7 @@
 
   function itemFailureMessage(error) {
     if (error.code === '23505') return 'An item with this name and size already exists.';
-    if (error.code === '23503') return 'This item has sales or stock history, so it cannot be deleted. Untick "Show on the guest kiosk" to hide it instead.';
+    if (error.code === '23503') return 'This item has sales or stock history, so it cannot be deleted. Untick "Show on the kiosk" to hide it in a unit instead.';
     if (error.code === '23514') return 'Check the price (0 or more) and target stock (1 or more).';
     if (error.code === '42501') return 'The database refused this change (permission). Tell the developer.';
     return 'That did not go through. Check the internet and try again.';
@@ -638,29 +704,41 @@
     if (priceText === '' || !Number.isFinite(price) || price < 0) { formError('Enter a price of 0 or more.'); return; }
     if (!Number.isInteger(par) || par < 1) { formError('Target stock must be a whole number of 1 or more.'); return; }
 
+    const soldIn = document.getElementById('fSoldIn').value;
+    const locationId = soldIn ? Number(soldIn) : null;   // empty = shared by all units
+    const targetUnit = locationId || state.loc;          // the unit whose target and kiosk tick this form sets
     const payload = {
       name: name,
       unit_label: unit,
       price: Math.round(price * 100) / 100,
       category_id: categoryId,
-      par_level: par,
+      location_id: locationId,
       icon: document.getElementById('fIcon').value,
-      price_verified: document.getElementById('fVerified').checked,
+      price_verified: document.getElementById('fVerified').checked
+    };
+    const perUnit = {
+      par_level: par,
       is_active: document.getElementById('fActive').checked
     };
 
     const wasEditing = Boolean(editing);
     setDialogBusy(true);
     let res;
+    let itemId = wasEditing ? editing.id : null;
     if (wasEditing) {
-      res = await sw.db.from('items').update(payload).eq('id', editing.id);
+      res = await sw.db.from('items').update(payload).eq('id', itemId);
     } else {
       // New items go to the end of their category
-      const last = state.items
+      const last = state.allItems
         .filter(function (i) { return i.category_id === categoryId; })
         .reduce(function (m, i) { return Math.max(m, i.sort_order); }, 0);
       payload.sort_order = last + 1;
-      res = await sw.db.from('items').insert(payload);
+      res = await sw.db.from('items').insert(payload).select('id').single();
+      if (!res.error) itemId = res.data.id;
+    }
+    // The database adds each unit's stock row when the item is saved; set this unit's target and kiosk tick
+    if (!res.error) {
+      res = await sw.db.from('location_items').update(perUnit).eq('location_id', targetUnit).eq('item_id', itemId);
     }
     setDialogBusy(false);
     if (res.error) { formError(itemFailureMessage(res.error)); return; }
@@ -721,7 +799,7 @@
 
   // Items (shown or hidden) that use this category
   const itemsIn = function (id) {
-    return state.items.filter(function (i) { return i.category_id === id; }).length;
+    return state.allItems.filter(function (i) { return i.category_id === id; }).length;
   };
 
   function openCategories() {
@@ -927,6 +1005,207 @@
     catEditing = null;
   });
 
+  // ---------- Units (condos): add, rename, on/off, plain link, kiosk links ----------
+  // One dialog with two screens: the list (unitEditing = null) and the form ('new' or a unit).
+  const unitDialog = document.createElement('dialog');
+  unitDialog.className = 'item-dialog';
+  document.body.appendChild(unitDialog);
+  let unitEditing = null;
+  let unitBusy = false;
+
+  function renderUnitDialog() {
+    if (unitEditing) { renderUnitForm(); return; }
+    unitDialog.innerHTML = `
+      <div class="item-form">
+        <h2>Units</h2>
+        <p class="mut">Each unit's kiosk opens from its own secret link. Put the link (or a QR code of it) on that unit's tablet. "New link" makes a fresh one, and the old link stops working.</p>
+        <div class="cat-list">${state.locations.map(function (l) {
+          const name = sw.esc(l.name);
+          return `<div class="unit-row">
+            <span class="cat-name"><b>${name}</b><span class="mut">${l.is_default ? 'The plain link (no key) also opens this unit' : 'Opens only from its secret link'}${l.is_active ? '' : ' · kiosk off'}</span></span>
+            <span class="cat-acts">
+              <button class="mini-btn" data-ulink="${l.id}"><i class="fa-solid fa-copy"></i> Copy kiosk link</button>
+              <button class="icon-btn" data-ukey="${l.id}" aria-label="Make a new link for ${name}" title="New link"><i class="fa-solid fa-rotate"></i></button>
+              <button class="icon-btn" data-uedit="${l.id}" aria-label="Edit ${name}"><i class="fa-solid fa-pen"></i></button>
+            </span>
+          </div>`;
+        }).join('') || '<p class="empty">No units yet.</p>'}</div>
+        <div class="form-acts">
+          <wa-button class="sw-ghost" id="uAdd"><i slot="start" class="fa-solid fa-plus"></i>Add unit</wa-button>
+          <span class="spacer"></span>
+          <wa-button class="sw-primary" id="uClose"><i slot="start" class="fa-solid fa-check"></i>Done</wa-button>
+        </div>
+      </div>`;
+  }
+
+  function renderUnitForm() {
+    const isNew = unitEditing === 'new';
+    const u = isNew ? { name: '', is_default: false, is_active: true } : unitEditing;
+    unitDialog.innerHTML = `
+      <div class="item-form">
+        <h2>${isNew ? 'Add unit' : 'Edit unit'}</h2>
+        <wa-input id="uName" label="Name" placeholder="e.g. Seawind T5 · 6-J" maxlength="80" value="${sw.esc(u.name)}" required></wa-input>
+        <label class="check"><input type="checkbox" id="uActive" ${u.is_active ? 'checked' : ''}>Kiosk is on (guests can order)</label>
+        <label class="check"><input type="checkbox" id="uDefault" ${u.is_default ? 'checked' : ''}>The plain link (no key) opens this unit</label>
+        <p class="mut">${isNew
+          ? 'A new unit starts with every shared item at 0 in stock. Pick it in the header and count its shelf on the Stock tab.'
+          : 'Only one unit can open from the plain link. Ticking it here moves it from the other unit.'}</p>
+        <div class="form-acts">
+          <span class="spacer"></span>
+          <wa-button class="sw-ghost" id="uBack">Back</wa-button>
+          <wa-button class="sw-primary" id="uSave"><i slot="start" class="fa-solid fa-check"></i>Save</wa-button>
+        </div>
+      </div>`;
+  }
+
+  // An update blocked by the database rules returns no error and no rows
+  function unitFailed(res) {
+    if (res.error && res.error.code === '23505') return 'A unit with this name already exists.';
+    if (res.error && res.error.code === '23514') return 'Enter a name of 1 to 80 characters.';
+    if (res.error) return 'That did not go through. Check the internet and try again.';
+    if (!res.data || !res.data.length) return 'The database refused this change (permission). Tell the developer.';
+    return '';
+  }
+
+  function setUnitBusy(on) {
+    unitBusy = on;
+    ['uSave', 'uBack', 'uAdd', 'uClose'].forEach(function (id) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = on;
+    });
+    const save = document.getElementById('uSave');
+    if (save) save.loading = on;
+  }
+
+  async function saveUnit() {
+    const name = String(document.getElementById('uName').value || '').trim();
+    const active = document.getElementById('uActive').checked;
+    const makeDefault = document.getElementById('uDefault').checked;
+    if (!name) { sw.alert({ tone: 'danger', title: 'Not saved', text: 'Enter a name.' }); return; }
+
+    const isNew = unitEditing === 'new';
+    setUnitBusy(true);
+    let why = '';
+    // Only one unit opens from the plain link: clear it on the other unit first
+    if (makeDefault) {
+      const others = state.locations.filter(function (l) { return l.is_default && (isNew || l.id !== unitEditing.id); });
+      for (const l of others) {
+        why = unitFailed(await sw.db.from('locations').update({ is_default: false }).eq('id', l.id).select('id'));
+        if (why) break;
+      }
+    }
+    if (!why) {
+      const fields = { name: name, is_active: active, is_default: makeDefault };
+      if (isNew) {
+        fields.sort_order = state.locations.reduce(function (m, l) { return Math.max(m, l.sort_order); }, 0) + 1;
+        why = unitFailed(await sw.db.from('locations').insert(fields).select('id'));
+      } else {
+        why = unitFailed(await sw.db.from('locations').update(fields).eq('id', unitEditing.id).select('id'));
+      }
+    }
+    setUnitBusy(false);
+    if (why) {
+      sw.alert({ tone: 'danger', title: 'Not saved', text: why });
+      refresh();
+      return;
+    }
+
+    unitEditing = null;
+    state.notice = (isNew ? 'Added the unit ' : 'Saved changes to ') + name + '.';
+    await refresh();
+    renderUnitDialog();
+  }
+
+  async function copyKioskLink(l) {
+    if (!l) return;
+    const link = kioskLink(l);
+    try {
+      await navigator.clipboard.writeText(link);
+      sw.alert({ tone: 'success', title: 'Kiosk link copied', text: l.name + ': ' + link });
+    } catch (e) {
+      sw.alert({ title: 'Kiosk link for ' + l.name, text: link });
+    }
+  }
+
+  async function newKioskLink(l) {
+    if (!l) return;
+    const sure = await sw.confirm({
+      title: 'Make a new link for ' + l.name + '?',
+      text: 'The old link stops working right away. Put the new link on the unit\'s tablet.',
+      ok: 'Make new link',
+      danger: true
+    });
+    if (!sure) return;
+    unitBusy = true;
+    const res = await sw.db.rpc('reset_kiosk_key', { p_location_id: l.id });
+    unitBusy = false;
+    if (res.error) {
+      sw.alert({ tone: 'danger', title: 'Not changed', text: 'That did not go through. Check the internet and try again.' });
+      return;
+    }
+    await refresh();
+    renderUnitDialog();
+    copyKioskLink(unitById(l.id));
+  }
+
+  unitDialog.addEventListener('click', function (e) {
+    if (unitBusy) return;
+    const el = e.target.closest('#uAdd, #uClose, #uSave, #uBack, [data-ulink], [data-ukey], [data-uedit]');
+    if (!el || el.disabled) return;
+    const id = Number(el.dataset.ulink || el.dataset.ukey || el.dataset.uedit);
+    if (el.id === 'uAdd') {
+      unitEditing = 'new';
+      renderUnitDialog();
+    } else if (el.id === 'uClose') {
+      unitDialog.close();
+    } else if (el.id === 'uSave') {
+      saveUnit();
+    } else if (el.id === 'uBack') {
+      unitEditing = null;
+      renderUnitDialog();
+    } else if (el.dataset.ulink) {
+      copyKioskLink(unitById(id));
+    } else if (el.dataset.ukey) {
+      newKioskLink(unitById(id));
+    } else if (el.dataset.uedit) {
+      unitEditing = unitById(id) || null;
+      renderUnitDialog();
+    }
+  });
+
+  // Esc closes the dialog, except while it is saving
+  unitDialog.addEventListener('cancel', function (e) {
+    if (unitBusy) e.preventDefault();
+  });
+
+  unitDialog.addEventListener('close', function () {
+    unitEditing = null;
+  });
+
+  unitsBtn.addEventListener('click', function () {
+    unitEditing = null;
+    renderUnitDialog();
+    unitDialog.showModal();
+  });
+
+  // Header unit picker: Stock and Shopping list follow it; unsaved counts would be lost
+  unitPick.addEventListener('change', async function () {
+    const next = Number(unitPick.value);
+    if (state.busy) { unitPick.value = String(state.loc); return; }
+    const unsaved = Object.keys(state.counts).length;
+    if (unsaved) {
+      const sure = await sw.confirm({
+        title: 'Switch unit?',
+        text: 'You have ' + plural(unsaved, 'unsaved count') + ' in ' + unitName(state.loc) + '. They will be lost.',
+        ok: 'Switch',
+        cancel: 'Stay',
+        danger: true
+      });
+      if (!sure) { unitPick.value = String(state.loc); return; }
+    }
+    setUnit(next);
+  });
+
   // ---------- Actions ----------
   async function act(key, call, doneMessage) {
     state.busy = key;
@@ -1008,7 +1287,7 @@
     const list = shoppingList();
     const total = list.reduce(function (s, l) { return s + l.need; }, 0);
     const day = new Date().toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric' });
-    const lines = ['Stillwood Mini Pantry – shopping list (' + day + ')'];
+    const lines = ['Stillwood Mini Pantry – ' + unitName(state.loc) + ' – shopping list (' + day + ')'];
     let lastCat = '';
     list.forEach(function (l) {
       if (l.cat !== lastCat) { lines.push('', l.cat); lastCat = l.cat; }
