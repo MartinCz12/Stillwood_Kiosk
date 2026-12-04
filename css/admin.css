@@ -225,5 +225,7 @@ wa-button.sw-ghost.danger::part(base) { border-color: var(--low); color: var(--l
   .order-tools, .order-tools .search { flex: 1 1 100%; }
   .seg { flex: 1 1 100%; }
   .seg button { flex: 1; padding: 0 6px; }
+  .order-unit { flex: 1 1 100%; }
+  .order-unit select { flex: 1; max-width: none; }
   .form-row { grid-template-columns: 1fr; }
 }

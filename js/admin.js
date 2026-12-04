@@ -14,6 +14,7 @@
   const unitPick = document.getElementById('unitPick');
   const unitsBtn = document.getElementById('unitsBtn');
   const UNIT_KEY = 'stillwood-admin-unit';   // the unit picked last time on this device
+  let unitPickHtml = '';                     // the picker's options last drawn (redrawn only when they change)
 
   // Add / edit item form (one dialog, filled in each time it opens)
   const dialog = document.createElement('dialog');
@@ -54,6 +55,7 @@
     closed: {},          // category id -> true when its card is folded
     counts: {},          // item id -> new shelf count, not saved yet
     orderFilter: 'all',  // 'all' | 'pending' | 'paid' | 'cancelled'
+    orderUnit: 0,        // Orders tab: 0 = all units, otherwise one unit's id
     search: '',          // order search text (code or guest name)
     selected: '',        // order code shown in the detail panel
     busy: '',            // key of the action running right now
@@ -105,9 +107,14 @@
         const li = mine[i.id];
         return Object.assign({}, i, { stock: li.stock, par_level: li.par_level, is_active: li.is_active });
       });
-    unitPick.innerHTML = state.locations.map(function (l) {
+    // Redrawing the options closes an open list, so an auto refresh only redraws when something changed
+    const options = state.locations.map(function (l) {
       return `<option value="${l.id}" ${l.id === state.loc ? 'selected' : ''}>${sw.esc(l.name)}${l.is_active ? '' : ' (off)'}</option>`;
     }).join('');
+    if (options !== unitPickHtml) {
+      unitPick.innerHTML = options;
+      unitPickHtml = options;
+    }
   }
 
   function setUnit(id) {
@@ -167,7 +174,7 @@
     // Keep orders fresh, but never while the owner is typing or has unsaved counts
     clearInterval(refreshTimer);
     refreshTimer = setInterval(function () {
-      const typing = document.activeElement && document.activeElement.matches('input');
+      const typing = document.activeElement && document.activeElement.matches('input, #app select');
       const unsaved = Object.keys(state.counts).length > 0;
       if (!state.busy && !typing && !unsaved && !dialog.open && !catDialog.open && !unitDialog.open) refresh();
     }, 60000);
@@ -445,10 +452,17 @@
   }
 
   // ---------- Orders tab ----------
+  // Orders of the unit chosen on the Orders tab (all units when none is chosen)
+  function unitOrders() {
+    if (!state.orderUnit || !unitById(state.orderUnit)) return state.orders;
+    return state.orders.filter(function (o) { return o.location_id === state.orderUnit; });
+  }
+
   function selectedOrder() {
-    return state.orders.find(function (o) { return o.ref === state.selected; })
-      || state.orders.find(function (o) { return o.status === 'pending'; })
-      || state.orders[0]
+    const list = unitOrders();
+    return list.find(function (o) { return o.ref === state.selected; })
+      || list.find(function (o) { return o.status === 'pending'; })
+      || list[0]
       || null;
   }
 
@@ -459,7 +473,17 @@
   }
 
   function renderOrdersView() {
-    const waiting = state.orders.filter(function (o) { return o.status === 'pending'; }).length;
+    const waiting = unitOrders().filter(function (o) { return o.status === 'pending'; }).length;
+    // The unit filter only shows when there is more than one unit
+    const unitFilter = state.locations.length > 1 ? `<label class="unit-pick order-unit">
+            <i class="fa-solid fa-building"></i>
+            <select id="orderUnit" aria-label="Show orders from">
+              <option value="0" ${state.orderUnit ? '' : 'selected'}>All units</option>
+              ${state.locations.map(function (l) {
+                return `<option value="${l.id}" ${l.id === state.orderUnit ? 'selected' : ''}>${sw.esc(l.name)}</option>`;
+              }).join('')}
+            </select>
+          </label>` : '';
     return `
       <div class="view-head">
         <div>
@@ -467,6 +491,7 @@
           <p class="mut">Confirm each order after you see the guest's payment screenshot in Airbnb chat.</p>
         </div>
         <div class="order-tools">
+          ${unitFilter}
           <label class="search">
             <i class="fa-solid fa-magnifying-glass"></i>
             <input type="search" id="orderSearch" placeholder="Order code or guest name" value="${sw.esc(state.search)}" autocomplete="off" aria-label="Find an order code or guest name">
@@ -482,25 +507,26 @@
       </div>`;
   }
 
-  // A search looks through all loaded orders; otherwise the chosen filter
+  // A search looks through all loaded orders of the chosen unit; otherwise the chosen filter
   function renderOrderList() {
+    const shown = unitOrders();
     const q = state.search.trim().toLowerCase();
     if (q) {
-      const found = state.orders.filter(function (o) { return o.ref.toLowerCase().includes(q) || o.guest_name.toLowerCase().includes(q); });
+      const found = shown.filter(function (o) { return o.ref.toLowerCase().includes(q) || o.guest_name.toLowerCase().includes(q); });
       return found.length
         ? found.map(renderOrderRow).join('')
-        : `<p class="empty">No order matches "${sw.esc(state.search.trim())}" in the latest ${state.orders.length} orders.</p>`;
+        : `<p class="empty">No order matches "${sw.esc(state.search.trim())}" in the latest ${shown.length} orders.</p>`;
     }
     if (state.orderFilter === 'all') {
-      if (!state.orders.length) return '<p class="empty">No orders yet.</p>';
-      const waiting = state.orders.filter(function (o) { return o.status === 'pending'; });
-      const done = state.orders.filter(function (o) { return o.status !== 'pending'; });
+      if (!shown.length) return '<p class="empty">No orders yet.</p>';
+      const waiting = shown.filter(function (o) { return o.status === 'pending'; });
+      const done = shown.filter(function (o) { return o.status !== 'pending'; });
       return (waiting.length
         ? `<h2 class="list-head warn">Needs checking · ${waiting.length}</h2>${waiting.map(renderOrderRow).join('')}`
         : '<p class="list-clear"><i class="fa-solid fa-circle-check"></i>Nothing to check right now.</p>')
         + (done.length ? `<h2 class="list-head">Done</h2>${done.map(renderOrderRow).join('')}` : '');
     }
-    const list = state.orders.filter(function (o) { return o.status === state.orderFilter; });
+    const list = unitOrders().filter(function (o) { return o.status === state.orderFilter; });
     return list.length ? list.map(renderOrderRow).join('') : '<p class="empty">No orders here.</p>';
   }
 
@@ -1352,7 +1378,7 @@
     // Brand
     text('STILLWOOD', W / 2, 62, '600 34px ' + SERIF, INK, 'center');
     text('STAY AT SEAWIND', W / 2, 86, '500 12px ' + SANS, BROWN, 'center');
-    text('Mini Pantry receipt', W / 2, 116, '400 16px ' + SANS, MUTE, 'center');
+    text('Mini Pantry receipt · ' + unitName(o.location_id), W / 2, 116, '400 16px ' + SANS, MUTE, 'center', W - pad * 2);
     rule(140);
 
     // Order
@@ -1462,6 +1488,12 @@
   // A count box left empty or with a wrong number goes back to the last good count
   app.addEventListener('change', function (e) {
     const t = e.target;
+    if (t.id === 'orderUnit') {
+      state.orderUnit = Number(t.value) || 0;
+      state.selected = '';
+      render();
+      return;
+    }
     if (t.dataset && t.dataset.count) t.value = countOf(Number(t.dataset.count));
   });
 
